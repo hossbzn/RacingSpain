@@ -216,6 +216,16 @@ canvas {
   transform: scale(0.95);
 }
 
+.hud-audio-btn {
+  padding: 10px 11px;
+  min-width: 40px;
+  justify-content: center;
+}
+
+.hud-audio-btn.is-muted {
+  opacity: 0.6;
+}
+
 .hud-layer.is-hud-hidden > :not(.orientation-overlay) {
   display: none !important;
 }
@@ -302,10 +312,22 @@ canvas {
   transform: scale(1.05);
 }
 
+.telemetry-tag.tag-drift.is-on.is-lv2 {
+  background: var(--accent-cyan);
+  color: #0b1821;
+  box-shadow: 0 0 12px rgba(45, 212, 245, 0.45);
+}
+
 .telemetry-tag.tag-nitro.is-on {
   background: var(--accent-cyan);
   color: #0b1821;
   transform: scale(1.05);
+}
+
+.telemetry-tag.tag-nitro.is-on.is-drift-boost {
+  background: #ff9e22;
+  color: #181c22;
+  box-shadow: 0 0 12px rgba(255, 158, 34, 0.5);
 }
 
 .boost-meter {

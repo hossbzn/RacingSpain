@@ -9,11 +9,12 @@ export function formatTimeMs(ms) {
 }
 
 export class HudManager {
-  constructor(rootElement, trackInfo, { onRestart, onOpenGarage } = {}) {
+  constructor(rootElement, trackInfo, { onRestart, onOpenGarage, onToggleAudio } = {}) {
     this.root = rootElement;
     this.trackInfo = trackInfo;
     this.onRestart = onRestart;
     this.onOpenGarage = onOpenGarage;
+    this.onToggleAudio = onToggleAudio;
     this.storageKey = `${BEST_TIME_PREFIX}${trackInfo.id}`;
     this.bestTimeMs = this._loadBestTime();
 
@@ -69,6 +70,9 @@ export class HudManager {
         </div>
 
         <div class="hud-actions">
+          <button type="button" class="hud-restart-btn hud-audio-btn" id="btn-audio" data-ref="audioBtn" title="Silenciar / Activar sonido" aria-label="Silenciar o activar sonido">
+            🔊
+          </button>
           <button type="button" class="hud-restart-btn" id="btn-garage" data-ref="garageBtn" title="Cambiar coche">
             Coches
           </button>
@@ -160,6 +164,14 @@ export class HudManager {
       if (typeof this.onOpenGarage === 'function') this.onOpenGarage();
     };
 
+    this.refs.audioBtn.addEventListener('click', (e) => {
+      e.currentTarget.blur();
+      if (typeof this.onToggleAudio === 'function') {
+        const muted = this.onToggleAudio();
+        this.setAudioMuted(muted);
+      }
+    });
+
     this.refs.restartBtn.addEventListener('click', triggerRestart);
     this.refs.finishRestartBtn.addEventListener('click', triggerRestart);
     this.refs.garageBtn.addEventListener('click', triggerGarage);
@@ -167,6 +179,11 @@ export class HudManager {
     this.refs.dismissOrientationBtn.addEventListener('click', () => {
       this.refs.orientationOverlay.classList.add('is-dismissed');
     });
+  }
+
+  setAudioMuted(muted) {
+    this.refs.audioBtn.textContent = muted ? '🔇' : '🔊';
+    this.refs.audioBtn.classList.toggle('is-muted', Boolean(muted));
   }
 
   setVisible(visible) {
@@ -186,8 +203,12 @@ export class HudManager {
       progress: '0.0%',
       distance: 0,
       boost: '65.0%',
+      driftText: 'DRIFT',
       drifting: false,
-      boosting: false,
+      driftLv2: false,
+      nitroText: 'NITRO',
+      nitroOn: false,
+      driftBoost: false,
       stageState: 'ready'
     };
 
@@ -199,8 +220,10 @@ export class HudManager {
     this.refs.progressFill.style.width = '0%';
     this.refs.distanceText.textContent = `0 / ${Math.round(this.trackInfo.finishDistance)} m`;
     this.refs.boostFill.style.width = '65%';
-    this.refs.driftTag.classList.remove('is-on');
-    this.refs.nitroTag.classList.remove('is-on');
+    this.refs.driftTag.textContent = 'DRIFT';
+    this.refs.driftTag.classList.remove('is-on', 'is-lv2');
+    this.refs.nitroTag.textContent = 'NITRO';
+    this.refs.nitroTag.classList.remove('is-on', 'is-drift-boost');
     this.refs.startHint.classList.remove('is-hidden');
     this.refs.finishOverlay.classList.add('is-hidden');
     this.refs.newRecordBadge.classList.add('is-hidden');
@@ -240,14 +263,45 @@ export class HudManager {
       this.refs.boostFill.style.width = boostStr;
     }
 
+    const chargeLvl = carState.driftChargeLevel || 0;
+    const driftText = carState.isDrifting
+      ? chargeLvl >= 2
+        ? 'DRIFT ×2'
+        : chargeLvl === 1
+          ? 'DRIFT ×1'
+          : 'DRIFT'
+      : 'DRIFT';
+    if (driftText !== cache.driftText) {
+      cache.driftText = driftText;
+      this.refs.driftTag.textContent = driftText;
+    }
+
     if (carState.isDrifting !== cache.drifting) {
       cache.drifting = carState.isDrifting;
       this.refs.driftTag.classList.toggle('is-on', carState.isDrifting);
     }
 
-    if (carState.isBoosting !== cache.boosting) {
-      cache.boosting = carState.isBoosting;
-      this.refs.nitroTag.classList.toggle('is-on', carState.isBoosting);
+    const isLv2 = Boolean(carState.isDrifting && chargeLvl >= 2);
+    if (isLv2 !== cache.driftLv2) {
+      cache.driftLv2 = isLv2;
+      this.refs.driftTag.classList.toggle('is-lv2', isLv2);
+    }
+
+    const isAnyBoost = Boolean(carState.isBoosting || carState.isDriftBoosting);
+    const isCatapultOnly = Boolean(carState.isDriftBoosting && !carState.isBoosting);
+    const nitroText = isCatapultOnly ? 'BOOST!' : 'NITRO';
+
+    if (nitroText !== cache.nitroText) {
+      cache.nitroText = nitroText;
+      this.refs.nitroTag.textContent = nitroText;
+    }
+    if (isAnyBoost !== cache.nitroOn) {
+      cache.nitroOn = isAnyBoost;
+      this.refs.nitroTag.classList.toggle('is-on', isAnyBoost);
+    }
+    if (isCatapultOnly !== cache.driftBoost) {
+      cache.driftBoost = isCatapultOnly;
+      this.refs.nitroTag.classList.toggle('is-drift-boost', isCatapultOnly);
     }
 
     if (stageState !== cache.stageState) {

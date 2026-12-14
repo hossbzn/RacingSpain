@@ -6,6 +6,8 @@ import { CAR_CATALOG, DEFAULT_CAR_ID, getCarSpecById } from './vehicle/carCatalo
 import { createCarModel } from './vehicle/carModel.js';
 import { CarPhysics } from './vehicle/carPhysics.js';
 import { ChaseCamera } from './vehicle/chaseCamera.js';
+import { SkidmarkManager } from './vehicle/skidmarks.js';
+import { DriftAudio } from './vehicle/driftAudio.js';
 import { ControlsManager } from './ui/controls.js';
 import { HudManager } from './ui/hud.js';
 import { CarSelectorManager } from './ui/carSelector.js';
@@ -105,6 +107,15 @@ function bootstrap() {
   const track = buildTrack(trackData);
   scene.add(track.group);
 
+  // Estelas negras de neumático sobre el asfalto y audio procedural Web Audio
+  const skidmarks = new SkidmarkManager();
+  scene.add(skidmarks.mesh);
+  const driftAudio = new DriftAudio();
+
+  const unlockAudioOnce = () => driftAudio.unlock();
+  window.addEventListener('pointerdown', unlockAudioOnce, { passive: true });
+  window.addEventListener('keydown', unlockAudioOnce, { passive: true });
+
   // Estado inicial del coche seleccionado
   let currentCarSpec = getCarSpecById(loadSavedCarId());
   let carModel = createCarModel(currentCarSpec);
@@ -113,6 +124,10 @@ function bootstrap() {
 
   const carPhysics = new CarPhysics(track, currentCarSpec);
   const chaseCamera = new ChaseCamera(track, window.innerWidth / window.innerHeight);
+
+  const rearLeftWorld = new THREE.Vector3();
+  const rearRightWorld = new THREE.Vector3();
+  const defaultUp = new THREE.Vector3(0, 1, 0);
 
   // Estado del ciclo: 'select' | 'ready' | 'running' | 'finished'
   let stageState = 'select';
@@ -130,7 +145,11 @@ function bootstrap() {
     },
     {
       onRestart: () => restartStage(),
-      onOpenGarage: () => openGarage()
+      onOpenGarage: () => openGarage(),
+      onToggleAudio: () => {
+        driftAudio.unlock();
+        return driftAudio.toggleMute();
+      }
     }
   );
   hud.setCarInfo(currentCarSpec);
@@ -148,6 +167,7 @@ function bootstrap() {
   function syncEnvironmentToCar() {
     carModel.root.position.copy(carPhysics.position);
     carModel.root.quaternion.copy(carPhysics.quaternion);
+    carModel.root.updateMatrixWorld(true);
     track.updateVisibility(carPhysics.projection ? carPhysics.projection.distance : 0);
 
     skyDome.position.copy(carPhysics.position);
@@ -186,6 +206,7 @@ function bootstrap() {
     scene.add(carModel.root);
     scene.add(carModel.particleMesh);
 
+    skidmarks.clear();
     carPhysics.setCarSpec(currentCarSpec);
     hud.setCarInfo(currentCarSpec);
     carSelector.setSelectedCar(currentCarSpec.id, false);
@@ -202,10 +223,12 @@ function bootstrap() {
     stageState = 'select';
     elapsedMs = 0;
     showcaseAngle = 0.38;
+    skidmarks.clear();
     carPhysics.reset();
     carModel.clearParticles();
     carModel.setShowcaseRotation(showcaseAngle);
     syncEnvironmentToCar();
+    driftAudio.update(carPhysics.getState(), false);
     chaseCamera.initialized = false;
     chaseCamera.updateShowcase(carPhysics, 1);
 
@@ -216,8 +239,10 @@ function bootstrap() {
   }
 
   function startFromSelector() {
+    driftAudio.unlock();
     stageState = 'ready';
     elapsedMs = 0;
+    skidmarks.clear();
     carPhysics.reset();
     carModel.clearParticles();
     carModel.visualPivot.rotation.y = 0;
@@ -234,9 +259,11 @@ function bootstrap() {
     if (stageState === 'select') return;
     stageState = 'ready';
     elapsedMs = 0;
+    skidmarks.clear();
     carPhysics.reset();
     carModel.clearParticles();
     carModel.visualPivot.rotation.y = 0;
+    driftAudio.update(carPhysics.getState(), false);
     chaseCamera.snapTo(carPhysics);
     syncSceneToCar(0);
     hud.reset();
@@ -251,6 +278,12 @@ function bootstrap() {
     chaseCamera.resize(width / height);
   }
   window.addEventListener('resize', onResize);
+
+  window.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      driftAudio.update(carPhysics.getState(), false);
+    }
+  });
 
   // Exponer telemetría de solo lectura para pruebas automatizadas y depuración
   window.__RACING_SPAIN__ = {
@@ -281,11 +314,23 @@ function bootstrap() {
     get boost() {
       return Number(carPhysics.boost.toFixed(1));
     },
+    get driftAngle() {
+      return Number(carPhysics.driftAngle.toFixed(3));
+    },
+    get driftChargeLevel() {
+      return carPhysics.driftChargeLevel;
+    },
+    get isDriftBoosting() {
+      return carPhysics.isDriftBoosting;
+    },
     get isDrifting() {
       return carPhysics.isDrifting;
     },
     get isBoosting() {
       return carPhysics.isBoosting;
+    },
+    get cameraFov() {
+      return Number(chaseCamera.camera.fov.toFixed(2));
     }
   };
 
@@ -323,6 +368,18 @@ function bootstrap() {
     }
 
     syncSceneToCar(dt);
+
+    // Marcas negras de neumático en el asfalto durante el derrape
+    const shouldMark = allowDrive && carState.isDrifting && Math.abs(carState.speed) > 9.5;
+    if (shouldMark) {
+      carModel.getRearWheelWorldPositions(rearLeftWorld, rearRightWorld);
+      const roadUp = carPhysics.projection ? carPhysics.projection.up : defaultUp;
+      skidmarks.update(true, rearLeftWorld, rearRightWorld, roadUp);
+    } else {
+      skidmarks.update(false);
+    }
+
+    driftAudio.update(carState, stageState === 'running');
     chaseCamera.update(carPhysics, dt);
     hud.update(carState, elapsedMs, stageState);
 

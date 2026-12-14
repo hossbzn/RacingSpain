@@ -14,7 +14,7 @@ export const rabassadaTrack = {
     skyZenith: 0x3b7bc4,
     skyHorizon: 0xf0c999,
     fog: 0xd9e1e6,
-    asphalt: 0x2f333a,
+    asphalt: 0x454b54,
     marking: 0xf4f0e6,
     curbRed: 0xd6362c,
     curbWhite: 0xf3efe6,
