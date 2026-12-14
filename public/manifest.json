@@ -1,0 +1,17 @@
+{
+  "name": "Racing Spain",
+  "short_name": "Racing Spain",
+  "description": "Juego de carreras arcade low poly por carreteras míticas de España.",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#1a222b",
+  "theme_color": "#1a222b",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

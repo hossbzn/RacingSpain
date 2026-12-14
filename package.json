@@ -1,0 +1,18 @@
+{
+  "name": "racing-spain",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Arcade low-poly 3D racing prototype focused on iconic Spanish mountain roads.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "vite": "^8.4.3"
+  }
+}
