@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 
+const WORLD_UP = new THREE.Vector3(0, 1, 0);
+
 export class ChaseCamera {
   constructor(track, aspect = 16 / 9) {
     this.track = track;
@@ -12,6 +14,9 @@ export class ChaseCamera {
     this._desiredPos = new THREE.Vector3();
     this._desiredLookAt = new THREE.Vector3();
     this._carForward = new THREE.Vector3();
+    this._carRight = new THREE.Vector3();
+    this._camRight = new THREE.Vector3();
+    this._viewDir = new THREE.Vector3();
     this._lookAhead = new THREE.Vector3();
   }
 
@@ -21,7 +26,7 @@ export class ChaseCamera {
   }
 
   snapTo(car) {
-    const dist = car.projection ? car.projection.distance : 6;
+    const dist = car.projection ? car.projection.distance : 5;
     const ahead = this.track.sampleAtDistance(dist + 24);
     this._carForward.copy(car.forward).normalize();
 
@@ -36,9 +41,47 @@ export class ChaseCamera {
       .lerp(ahead.point, 0.28);
     this.currentLookAt.y += 1.05;
 
+    this.camera.fov = 58;
     this.camera.position.copy(this.currentPos);
     this.camera.lookAt(this.currentLookAt);
+    this.camera.updateProjectionMatrix();
     this.initialized = true;
+  }
+
+  updateShowcase(car, dt = 0.016) {
+    this._carForward.copy(car.forward).normalize();
+    this._carRight.crossVectors(this._carForward, WORLD_UP).normalize();
+
+    // Posición baja en 3/4 sobre el asfalto con el arco de salida de fondo
+    this._desiredPos
+      .copy(car.position)
+      .addScaledVector(this._carForward, -5.6)
+      .addScaledVector(this._carRight, 2.45);
+    this._desiredPos.y = car.position.y + 1.98;
+
+    // Desplazar el objetivo ligeramente a la derecha de pantalla para dejar el coche despejado a la izquierda
+    this._viewDir.subVectors(car.position, this._desiredPos).normalize();
+    this._camRight.crossVectors(this._viewDir, WORLD_UP).normalize();
+
+    this._desiredLookAt
+      .copy(car.position)
+      .addScaledVector(this._camRight, 1.32);
+    this._desiredLookAt.y = car.position.y + 0.72;
+
+    if (!this.initialized) {
+      this.currentPos.copy(this._desiredPos);
+      this.currentLookAt.copy(this._desiredLookAt);
+      this.initialized = true;
+    } else {
+      const alpha = 1 - Math.exp(-7 * dt);
+      this.currentPos.lerp(this._desiredPos, alpha);
+      this.currentLookAt.lerp(this._desiredLookAt, alpha);
+    }
+
+    this.camera.fov += (46 - this.camera.fov) * (1 - Math.exp(-7 * dt));
+    this.camera.position.copy(this.currentPos);
+    this.camera.lookAt(this.currentLookAt);
+    this.camera.updateProjectionMatrix();
   }
 
   update(car, dt) {
@@ -66,7 +109,10 @@ export class ChaseCamera {
       .copy(car.position)
       .addScaledVector(this._carForward, -followDist)
       .addScaledVector(ahead.right, curveHint * 0.65);
-    this._desiredPos.y = Math.max(car.position.y + followHeight, ahead.point.y * 0.15 + car.position.y * 0.85 + followHeight - 0.35);
+    this._desiredPos.y = Math.max(
+      car.position.y + followHeight,
+      ahead.point.y * 0.15 + car.position.y * 0.85 + followHeight - 0.35
+    );
 
     this._lookAhead
       .copy(car.position)

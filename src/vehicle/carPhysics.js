@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DEFAULT_CAR_ID, getCarSpecById } from './carCatalog.js';
 
 function normalizeAngle(angle) {
   let a = angle;
@@ -8,8 +9,9 @@ function normalizeAngle(angle) {
 }
 
 export class CarPhysics {
-  constructor(track) {
+  constructor(track, carSpec = getCarSpecById(DEFAULT_CAR_ID)) {
     this.track = track;
+    this.spec = carSpec || getCarSpecById(DEFAULT_CAR_ID);
 
     this.position = new THREE.Vector3();
     this.quaternion = new THREE.Quaternion();
@@ -41,6 +43,11 @@ export class CarPhysics {
     this.reset();
   }
 
+  setCarSpec(carSpec) {
+    this.spec = carSpec || getCarSpecById(DEFAULT_CAR_ID);
+    this.reset();
+  }
+
   reset() {
     const startSample = this.track.sampleAtDistance(5);
     this.position.copy(startSample.point);
@@ -62,6 +69,7 @@ export class CarPhysics {
   }
 
   update(input, dt, allowDrive = true) {
+    const spec = this.spec;
     const throttle = allowDrive ? input.throttle : 0;
     const brakeInput = allowDrive ? input.brake : 0;
     const steerInput = allowDrive ? input.steer : 0;
@@ -69,43 +77,47 @@ export class CarPhysics {
     const touchDriftBrake = allowDrive ? input.touchDriftBrake : false;
     const boostKey = allowDrive ? input.boost : false;
 
-    // Suavizado rápido de dirección (+1 izquierda, -1 derecha)
-    const steerRate = Math.abs(steerInput) > 0.01 ? 9.5 : 12.0;
+    const gripFactor = spec.gripFactor ?? 1.0;
+    const driftFactor = spec.driftFactor ?? 1.0;
+    const boostRate = spec.boostRate ?? 1.0;
+
+    // Suavizado rápido de dirección (+1 izquierda, -1 derecha), escalado por agarre/agilidad
+    const steerSnap = 8.8 + gripFactor * 1.4;
+    const steerRate = Math.abs(steerInput) > 0.01 ? steerSnap : steerSnap + 2.5;
     this.steer += (steerInput - this.steer) * Math.min(1, dt * steerRate);
 
     // En pantalla táctil, el botón FRENO/DRIFT derrapa si giramos a velocidad, o frena en recta/baja velocidad
+    const driftSpeedThreshold = Math.max(9.0, 13.5 - driftFactor * 2.5);
     const wantsTouchDrift =
       touchDriftBrake &&
-      this.speed > 12 &&
+      this.speed > driftSpeedThreshold &&
       (Math.abs(steerInput) > 0.15 || this.isDrifting);
     const wantsTouchBrake = touchDriftBrake && !wantsTouchDrift;
 
     const effectiveBrake = Math.max(brakeInput, wantsTouchBrake ? 1 : 0);
     const wantsDrift =
       (driftKey || wantsTouchDrift) &&
-      this.speed > 11 &&
+      this.speed > driftSpeedThreshold - 1 &&
       (Math.abs(this.steer) > 0.12 || Math.abs(this.slipAngle) > 0.08);
 
     this.isDrifting = wantsDrift;
 
-    // Gestión de Nitro / Boost
+    // Gestión de Nitro / Boost (Bavaria RWD recarga un 30% más rápido derrapando)
     this.isBoosting = boostKey && this.boost > 2.5 && this.speed > 5;
     if (this.isBoosting) {
       this.boost = Math.max(0, this.boost - 29 * dt);
     } else if (this.isDrifting) {
-      // Derrapar recarga el boost rápidamente
       const driftIntensity = Math.min(1, Math.abs(this.steer) * 0.9 + 0.25);
-      this.boost = Math.min(100, this.boost + 28 * driftIntensity * dt);
+      this.boost = Math.min(100, this.boost + 28 * boostRate * driftIntensity * dt);
     } else if (this.speed > 14 && !this.isOffRoad) {
-      // Recarga pasiva suave en asfalto
-      this.boost = Math.min(100, this.boost + 3.5 * dt);
+      this.boost = Math.min(100, this.boost + 3.5 * boostRate * dt);
     }
 
-    // Aceleración, freno y resistencia aerodinámica
-    const maxForwardSpeed = this.isBoosting ? 58 : 45; // ~209 km/h boost / ~162 km/h normal
+    // Aceleración, freno y resistencia aerodinámica diferenciados por coche
+    const maxForwardSpeed = this.isBoosting ? spec.topSpeed * 1.29 : spec.topSpeed;
     const maxReverseSpeed = -12;
-    const accelForce = this.isBoosting ? 36 : 24;
-    const brakeForce = 34;
+    const accelForce = this.isBoosting ? spec.acceleration * 1.48 : spec.acceleration;
+    const brakeForce = 33 + gripFactor * 2.5;
 
     let longitudinalAccel = 0;
     this.isBraking = false;
@@ -114,7 +126,7 @@ export class CarPhysics {
       longitudinalAccel += accelForce;
     } else if (throttle > 0) {
       const speedRatio = Math.max(0, this.speed / maxForwardSpeed);
-      longitudinalAccel += throttle * accelForce * (1 - speedRatio * 0.42);
+      longitudinalAccel += throttle * accelForce * (1 - speedRatio * 0.4);
     }
 
     if (effectiveBrake > 0) {
@@ -126,50 +138,55 @@ export class CarPhysics {
         this.isBraking = true;
       }
     } else if (wantsTouchDrift && this.speed > 18) {
-      // Ligero apoyo de freno al entrar en derrape táctil
-      longitudinalAccel -= 4.5;
+      longitudinalAccel -= 4.2;
     }
 
-    // Arrastre natural y fricción extra en arcén/gravilla
-    const rollingDrag = this.isOffRoad ? 1.55 : 0.34;
+    // Arrastre natural; la tracción total (gripFactor >= 1.2) sufre menos en el arcén
+    const offRoadDrag = gripFactor >= 1.2 ? 1.05 : 1.55;
+    const rollingDrag = this.isOffRoad ? offRoadDrag : 0.34;
     const aeroDrag = 0.0085 * Math.abs(this.speed);
     longitudinalAccel -= this.speed * (rollingDrag + aeroDrag);
 
     this.speed += longitudinalAccel * dt;
     this.speed = THREE.MathUtils.clamp(this.speed, maxReverseSpeed, maxForwardSpeed);
 
-    // Si está prácticamente detenido y sin acelerar/frenar, parar limpio
     if (Math.abs(this.speed) < 0.15 && throttle === 0 && effectiveBrake === 0) {
       this.speed = 0;
     }
 
-    this.accelRatio = THREE.MathUtils.clamp(longitudinalAccel / 24, -1, 1);
+    this.accelRatio = THREE.MathUtils.clamp(longitudinalAccel / spec.acceleration, -1, 1);
 
-    // Dirección y ángulo de derrape arcade
+    // Dirección y ángulo de derrape según tracción y driftFactor
     const speedFactor = THREE.MathUtils.clamp(Math.abs(this.speed) / 10, 0, 1);
     const reverseSign = this.speed >= -0.1 ? 1 : -1;
-    const baseTurnRate = this.isDrifting ? 2.15 : 1.52;
-    const highSpeedDamp = 1 - THREE.MathUtils.clamp((Math.abs(this.speed) - 26) / 65, 0, 0.3);
+    const driftTurnMultiplier = 1.26 + driftFactor * 0.22;
+    const baseTurnRate = this.isDrifting ? spec.turnRate * driftTurnMultiplier : spec.turnRate;
+    const highSpeedStability = 0.34 - Math.min(0.16, (gripFactor - 0.9) * 0.35);
+    const highSpeedDamp =
+      1 - THREE.MathUtils.clamp((Math.abs(this.speed) - 26) / 65, 0, highSpeedStability);
 
     this.yaw += this.steer * baseTurnRate * speedFactor * highSpeedDamp * reverseSign * dt;
     this.yaw = normalizeAngle(this.yaw);
 
-    const targetSlip = this.isDrifting ? this.steer * 0.36 : 0;
-    this.slipAngle += (targetSlip - this.slipAngle) * Math.min(1, dt * (this.isDrifting ? 8.5 : 10.5));
+    const targetSlip = this.isDrifting ? this.steer * (0.34 * driftFactor) : 0;
+    const enterSlipRate = 7.5 + (1 / Math.max(0.6, driftFactor)) * 1.5;
+    const exitSlipRate = 12.5 - driftFactor * 2.2;
+    this.slipAngle +=
+      (targetSlip - this.slipAngle) *
+      Math.min(1, dt * (this.isDrifting ? enterSlipRate : exitSlipRate));
 
-    // Avance en plano XZ (el derrape desvía ligeramente el vector velocidad hacia fuera)
-    const moveYaw = this.yaw - this.slipAngle * 0.38;
+    // Avance en plano XZ (mayor driftFactor amplía el deslizamiento lateral en curva)
+    const swingFactor = 0.32 + 0.1 * driftFactor;
+    const moveYaw = this.yaw - this.slipAngle * swingFactor;
     const vx = -Math.sin(moveYaw) * this.speed;
     const vz = -Math.cos(moveYaw) * this.speed;
 
     this.position.x += vx * dt;
     this.position.z += vz * dt;
 
-    // Proyectar sobre el tramo para ajustar elevación, peralte, arcén y quitamiedos
     let proj = this.track.projectPoint(this.position, this.hintIndex);
     this.hintIndex = proj.index;
 
-    // Evitar salir marcha atrás antes de la línea de salida
     if (proj.distance < 1.5 && this.speed < 0) {
       this.speed = 0;
       const clampSample = this.track.sampleAtDistance(1.5);
@@ -187,7 +204,6 @@ export class CarPhysics {
       this.position.x = proj.point.x + proj.right.x * side * maxLateral;
       this.position.z = proj.point.z + proj.right.z * side * maxLateral;
 
-      // Redirigir suavemente el morro paralelo al quitamiedos sin bloquear al jugador
       const trackYaw = Math.atan2(-proj.tangent.x, -proj.tangent.z);
       const yawDiff = normalizeAngle(trackYaw - this.yaw);
       this.yaw = normalizeAngle(this.yaw + yawDiff * Math.min(1, dt * 8.5));
@@ -208,7 +224,6 @@ export class CarPhysics {
   _syncTransform() {
     const up = this.projection ? this.projection.up : this._up.set(0, 1, 0);
     this._fwd.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
-    // Proyectar dirección delantera sobre el plano de la calzada
     this._fwd.addScaledVector(up, -this._fwd.dot(up)).normalize();
     this._right.crossVectors(this._fwd, up).normalize();
     this._back.copy(this._fwd).negate();
@@ -221,6 +236,9 @@ export class CarPhysics {
   getState() {
     const kmh = Math.round(Math.abs(this.speed) * 3.6);
     return {
+      carId: this.spec.id,
+      carName: this.spec.name,
+      drivetrain: this.spec.drivetrain,
       speed: this.speed,
       speedKmh: kmh,
       topSpeedKmh: this.topSpeedKmh,

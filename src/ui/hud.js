@@ -9,10 +9,11 @@ export function formatTimeMs(ms) {
 }
 
 export class HudManager {
-  constructor(rootElement, trackInfo, { onRestart } = {}) {
+  constructor(rootElement, trackInfo, { onRestart, onOpenGarage } = {}) {
     this.root = rootElement;
     this.trackInfo = trackInfo;
     this.onRestart = onRestart;
+    this.onOpenGarage = onOpenGarage;
     this.storageKey = `${BEST_TIME_PREFIX}${trackInfo.id}`;
     this.bestTimeMs = this._loadBestTime();
 
@@ -43,6 +44,7 @@ export class HudManager {
   _render() {
     const hud = document.createElement('div');
     hud.className = 'hud-layer';
+    this.hudEl = hud;
 
     hud.innerHTML = `
       <header class="hud-top">
@@ -57,6 +59,7 @@ export class HudManager {
             </div>
             <span class="stage-progress__text" data-ref="distanceText">0 / ${Math.round(this.trackInfo.finishDistance)} m</span>
           </div>
+          <div class="hud-stage__car" data-ref="carLabel"></div>
         </div>
 
         <div class="hud-card hud-timer">
@@ -66,6 +69,9 @@ export class HudManager {
         </div>
 
         <div class="hud-actions">
+          <button type="button" class="hud-restart-btn" id="btn-garage" data-ref="garageBtn" title="Cambiar coche">
+            Coches
+          </button>
           <button type="button" class="hud-restart-btn" id="btn-restart" data-ref="restartBtn" title="Reiniciar tramo (R)">
             <span aria-hidden="true">↻</span> Reiniciar
           </button>
@@ -99,6 +105,7 @@ export class HudManager {
         <div class="finish-card">
           <div class="finish-card__badge">${this.trackInfo.code} · ${this.trackInfo.name}</div>
           <h2 class="finish-card__title">¡TRAMO COMPLETADO!</h2>
+          <div class="finish-card__car" data-ref="finishCarName"></div>
           <div class="finish-record is-hidden" data-ref="newRecordBadge">¡NUEVO RÉCORD PERSONAL!</div>
           <div class="finish-stats">
             <div class="finish-stat">
@@ -114,9 +121,14 @@ export class HudManager {
               <span class="finish-stat__value" data-ref="finishTopSpeed">0 km/h</span>
             </div>
           </div>
-          <button type="button" class="finish-btn" id="btn-finish-restart" data-ref="finishRestartBtn">
-            Correr de nuevo (R)
-          </button>
+          <div class="finish-actions">
+            <button type="button" class="finish-btn" id="btn-finish-restart" data-ref="finishRestartBtn">
+              Correr de nuevo (R)
+            </button>
+            <button type="button" class="finish-btn finish-btn--secondary" id="btn-finish-garage" data-ref="finishGarageBtn">
+              Cambiar coche
+            </button>
+          </div>
         </div>
       </section>
 
@@ -143,11 +155,28 @@ export class HudManager {
       if (typeof this.onRestart === 'function') this.onRestart();
     };
 
+    const triggerGarage = (e) => {
+      e.currentTarget.blur();
+      if (typeof this.onOpenGarage === 'function') this.onOpenGarage();
+    };
+
     this.refs.restartBtn.addEventListener('click', triggerRestart);
     this.refs.finishRestartBtn.addEventListener('click', triggerRestart);
+    this.refs.garageBtn.addEventListener('click', triggerGarage);
+    this.refs.finishGarageBtn.addEventListener('click', triggerGarage);
     this.refs.dismissOrientationBtn.addEventListener('click', () => {
       this.refs.orientationOverlay.classList.add('is-dismissed');
     });
+  }
+
+  setVisible(visible) {
+    this.hudEl.classList.toggle('is-hud-hidden', !visible);
+  }
+
+  setCarInfo(carSpec) {
+    if (!carSpec) return;
+    this.refs.carLabel.textContent = `${carSpec.name} · ${carSpec.drivetrain}`;
+    this.refs.finishCarName.textContent = `${carSpec.name} (${carSpec.drivetrain})`;
   }
 
   reset() {

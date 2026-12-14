@@ -3,6 +3,7 @@ export class ControlsManager {
     this.root = rootElement;
     this.onRestart = onRestart;
 
+    this.enabled = true;
     this.keys = new Set();
     this.touchState = {
       left: false,
@@ -23,6 +24,7 @@ export class ControlsManager {
     const container = document.createElement('div');
     container.id = 'touch-controls';
     container.className = 'touch-controls';
+    this.container = container;
 
     const leftCluster = document.createElement('div');
     leftCluster.className = 'touch-cluster touch-cluster--left';
@@ -71,8 +73,27 @@ export class ControlsManager {
     return btn;
   }
 
+  _clearInputs() {
+    this.keys.clear();
+    for (const [key, set] of this._activePointers.entries()) {
+      set.clear();
+      this.touchState[key] = false;
+    }
+    this._syncButtonVisuals();
+  }
+
+  setEnabled(enabled) {
+    this.enabled = Boolean(enabled);
+    this.container.classList.toggle('is-hidden', !this.enabled);
+    if (!this.enabled) {
+      this._clearInputs();
+    }
+  }
+
   _bindEvents() {
     this._onKeyDown = (e) => {
+      if (!this.enabled) return;
+
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
         e.preventDefault();
       }
@@ -89,12 +110,7 @@ export class ControlsManager {
     };
 
     this._onBlur = () => {
-      this.keys.clear();
-      for (const [key, set] of this._activePointers.entries()) {
-        set.clear();
-        this.touchState[key] = false;
-      }
-      this._syncButtonVisuals();
+      this._clearInputs();
     };
 
     window.addEventListener('keydown', this._onKeyDown, { passive: false });
@@ -114,6 +130,7 @@ export class ControlsManager {
       btn.addEventListener(
         'pointerdown',
         (e) => {
+          if (!this.enabled) return;
           e.preventDefault();
           btn.blur();
           pointerSet.add(e.pointerId);
@@ -148,6 +165,17 @@ export class ControlsManager {
   }
 
   getInput() {
+    if (!this.enabled) {
+      return {
+        throttle: 0,
+        brake: 0,
+        steer: 0,
+        drift: false,
+        touchDriftBrake: false,
+        boost: false
+      };
+    }
+
     const keyThrottle = this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0;
     const keyBrake = this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0;
     const keyLeft = this.keys.has('KeyA') || this.keys.has('ArrowLeft');

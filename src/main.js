@@ -2,11 +2,32 @@ import * as THREE from 'three';
 import './styles/main.css';
 import { getTrackById } from './tracks/index.js';
 import { buildTrack } from './tracks/trackBuilder.js';
+import { CAR_CATALOG, DEFAULT_CAR_ID, getCarSpecById } from './vehicle/carCatalog.js';
 import { createCarModel } from './vehicle/carModel.js';
 import { CarPhysics } from './vehicle/carPhysics.js';
 import { ChaseCamera } from './vehicle/chaseCamera.js';
 import { ControlsManager } from './ui/controls.js';
 import { HudManager } from './ui/hud.js';
+import { CarSelectorManager } from './ui/carSelector.js';
+
+const SELECTED_CAR_KEY = 'racingSpain.selectedCar';
+
+function loadSavedCarId() {
+  try {
+    const saved = window.localStorage.getItem(SELECTED_CAR_KEY);
+    return saved ? getCarSpecById(saved).id : DEFAULT_CAR_ID;
+  } catch {
+    return DEFAULT_CAR_ID;
+  }
+}
+
+function saveSelectedCarId(carId) {
+  try {
+    window.localStorage.setItem(SELECTED_CAR_KEY, carId);
+  } catch {
+    // Ignorar errores de almacenamiento privado
+  }
+}
 
 function createSkyDome(zenithHex, horizonHex) {
   const geom = new THREE.SphereGeometry(520, 24, 16);
@@ -84,17 +105,19 @@ function bootstrap() {
   const track = buildTrack(trackData);
   scene.add(track.group);
 
-  // Coche, físicas y cámara
-  const carModel = createCarModel();
+  // Estado inicial del coche seleccionado
+  let currentCarSpec = getCarSpecById(loadSavedCarId());
+  let carModel = createCarModel(currentCarSpec);
   scene.add(carModel.root);
   scene.add(carModel.particleMesh);
 
-  const carPhysics = new CarPhysics(track);
+  const carPhysics = new CarPhysics(track, currentCarSpec);
   const chaseCamera = new ChaseCamera(track, window.innerWidth / window.innerHeight);
 
-  // Estado del cronómetro del tramo: 'ready' | 'running' | 'finished'
-  let stageState = 'ready';
+  // Estado del ciclo: 'select' | 'ready' | 'running' | 'finished'
+  let stageState = 'select';
   let elapsedMs = 0;
+  let showcaseAngle = 0.35;
   let lastFrameTime = performance.now();
 
   const hud = new HudManager(
@@ -105,21 +128,28 @@ function bootstrap() {
       code: trackData.code,
       finishDistance: track.finishDistance
     },
-    { onRestart: () => restartStage() }
+    {
+      onRestart: () => restartStage(),
+      onOpenGarage: () => openGarage()
+    }
   );
+  hud.setCarInfo(currentCarSpec);
 
   const controls = new ControlsManager(appRoot, {
     onRestart: () => restartStage()
   });
 
-  function syncSceneToCar(dt) {
+  const carSelector = new CarSelectorManager(appRoot, CAR_CATALOG, {
+    initialCarId: currentCarSpec.id,
+    onSelectCar: (carId) => selectCar(carId),
+    onStart: () => startFromSelector()
+  });
+
+  function syncEnvironmentToCar() {
     carModel.root.position.copy(carPhysics.position);
     carModel.root.quaternion.copy(carPhysics.quaternion);
-    carModel.updateVisuals(carPhysics.getState(), dt);
-
     track.updateVisibility(carPhysics.projection ? carPhysics.projection.distance : 0);
 
-    // Mantener el sol y la cúpula celeste centrados alrededor del coche
     skyDome.position.copy(carPhysics.position);
     sunLight.position.set(
       carPhysics.position.x + 55,
@@ -130,16 +160,89 @@ function bootstrap() {
     sunLight.target.updateMatrixWorld();
   }
 
-  function restartStage() {
+  function syncSceneToCar(dt) {
+    carModel.updateVisuals(carPhysics.getState(), dt);
+    syncEnvironmentToCar();
+  }
+
+  function selectCar(carId) {
+    const nextSpec = getCarSpecById(carId);
+    saveSelectedCarId(nextSpec.id);
+
+    if (nextSpec.id === currentCarSpec.id && carModel) {
+      hud.setCarInfo(nextSpec);
+      return;
+    }
+
+    currentCarSpec = nextSpec;
+
+    if (carModel) {
+      scene.remove(carModel.root);
+      scene.remove(carModel.particleMesh);
+      carModel.dispose();
+    }
+
+    carModel = createCarModel(currentCarSpec);
+    scene.add(carModel.root);
+    scene.add(carModel.particleMesh);
+
+    carPhysics.setCarSpec(currentCarSpec);
+    hud.setCarInfo(currentCarSpec);
+    carSelector.setSelectedCar(currentCarSpec.id, false);
+
+    if (stageState === 'select') {
+      carModel.setShowcaseRotation(showcaseAngle);
+    } else {
+      carModel.updateVisuals(carPhysics.getState(), 0);
+    }
+    syncEnvironmentToCar();
+  }
+
+  function openGarage() {
+    stageState = 'select';
+    elapsedMs = 0;
+    showcaseAngle = 0.38;
+    carPhysics.reset();
+    carModel.clearParticles();
+    carModel.setShowcaseRotation(showcaseAngle);
+    syncEnvironmentToCar();
+    chaseCamera.initialized = false;
+    chaseCamera.updateShowcase(carPhysics, 1);
+
+    hud.reset();
+    hud.setVisible(false);
+    controls.setEnabled(false);
+    carSelector.show();
+  }
+
+  function startFromSelector() {
     stageState = 'ready';
     elapsedMs = 0;
     carPhysics.reset();
+    carModel.clearParticles();
+    carModel.visualPivot.rotation.y = 0;
+    syncSceneToCar(0);
+    chaseCamera.snapTo(carPhysics);
+
+    carSelector.hide();
+    hud.reset();
+    hud.setVisible(true);
+    controls.setEnabled(true);
+  }
+
+  function restartStage() {
+    if (stageState === 'select') return;
+    stageState = 'ready';
+    elapsedMs = 0;
+    carPhysics.reset();
+    carModel.clearParticles();
+    carModel.visualPivot.rotation.y = 0;
     chaseCamera.snapTo(carPhysics);
     syncSceneToCar(0);
     hud.reset();
   }
 
-  restartStage();
+  openGarage();
 
   function onResize() {
     const width = window.innerWidth;
@@ -154,6 +257,12 @@ function bootstrap() {
     trackId: track.id,
     trackLength: Number(track.totalLength.toFixed(2)),
     finishDistance: Number(track.finishDistance.toFixed(2)),
+    get carId() {
+      return currentCarSpec.id;
+    },
+    get carName() {
+      return currentCarSpec.name;
+    },
     get state() {
       return stageState;
     },
@@ -184,6 +293,15 @@ function bootstrap() {
     requestAnimationFrame(animate);
     const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameTime) / 1000));
     lastFrameTime = now;
+
+    if (stageState === 'select') {
+      showcaseAngle += dt * 0.55;
+      carModel.setShowcaseRotation(showcaseAngle);
+      syncEnvironmentToCar();
+      chaseCamera.updateShowcase(carPhysics, dt);
+      renderer.render(scene, chaseCamera.camera);
+      return;
+    }
 
     const input = controls.getInput();
 
