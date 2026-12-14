@@ -1,8 +1,20 @@
 import * as THREE from 'three';
-import { buildGasStation, buildMirador, buildRoadSignage } from './arrabassadaLandmarks.js';
+import {
+  buildCasinoRuins,
+  buildCollErolaJunction,
+  buildGasStation,
+  buildHillsideNeighborhoods,
+  buildMirador,
+  buildRevoltPaella,
+  buildRoadSignage,
+  buildSantJeroniWall,
+  buildUrbanStartBarcelona
+} from './arrabassadaLandmarks.js';
 import { buildBarcelonaBackdrop } from './barcelonaBackdrop.js';
 
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
+const SE_BCN_DIR = new THREE.Vector2(0.62, 0.78).normalize();
+const NW_VALLES_DIR = new THREE.Vector2(-0.55, -0.83).normalize();
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -21,6 +33,46 @@ function terrainNoise(x, z) {
     Math.cos(x * 0.089 - z * 0.071) * 1.15 +
     Math.sin((x + z) * 0.16) * 0.55
   );
+}
+
+/**
+ * Devuelve >0 si el lado `sideSign` mira cuesta abajo (hacia Barcelona antes del Coll de l'Erola,
+ * o hacia Sant Cugat / Vallès después del Coll de l'Erola), y <0 si mira hacia la pared de montaña.
+ */
+function getDownhillAlignment(sample, sideSign) {
+  const dir = sample.distance < 4850 ? SE_BCN_DIR : NW_VALLES_DIR;
+  return sideSign * (sample.right.x * dir.x + sample.right.z * dir.y);
+}
+
+function createAsphaltTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = '#404650';
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Sutiles rodadas más oscuras en ambos carriles
+  ctx.fillStyle = 'rgba(20, 24, 30, 0.28)';
+  ctx.fillRect(36, 0, 42, 256);
+  ctx.fillRect(178, 0, 42, 256);
+
+  const rand = mulberry32(909);
+  for (let i = 0; i < 3600; i++) {
+    const x = Math.floor(rand() * 256);
+    const y = Math.floor(rand() * 256);
+    const v = rand() > 0.5 ? 'rgba(255,255,255,0.045)' : 'rgba(10,12,16,0.08)';
+    ctx.fillStyle = v;
+    ctx.fillRect(x, y, 2, 2);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  return tex;
 }
 
 function findNearestSampleCoarse(samples, x, z) {
@@ -51,9 +103,7 @@ function findNearestSampleCoarse(samples, x, z) {
   }
   const lastIdx = samples.length - 1;
   const lp = samples[lastIdx].point;
-  const ldx = x - lp.x;
-  const ldz = z - lp.z;
-  const ldSq = ldx * ldx + ldz * ldz;
+  const ldSq = (x - lp.x) ** 2 + (z - lp.z) ** 2;
   if (ldSq < bestDistSq) {
     bestDistSq = ldSq;
     bestIdx = lastIdx;
@@ -156,9 +206,9 @@ function createCanvasSignTexture(lines, bgColor, textColor, accentColor) {
     ctx.font = '900 72px system-ui, -apple-system, sans-serif';
     ctx.fillText(lines[0], canvas.width / 2, canvas.height / 2 + 2);
   } else {
-    ctx.font = '900 58px system-ui, -apple-system, sans-serif';
+    ctx.font = '900 54px system-ui, -apple-system, sans-serif';
     ctx.fillText(lines[0], canvas.width / 2, canvas.height / 2 - 22);
-    ctx.font = '700 30px system-ui, -apple-system, sans-serif';
+    ctx.font = '700 28px system-ui, -apple-system, sans-serif';
     ctx.fillText(lines[1], canvas.width / 2, canvas.height / 2 + 34);
   }
 
@@ -205,7 +255,7 @@ function buildRibbonGeometry(samples, getOffsetLeft, getOffsetRight, heightOffse
       .addScaledVector(s.up, heightOffset);
 
     positions.push(pL.x, pL.y, pL.z, pR.x, pR.y, pR.z);
-    uvs.push(0, s.distance * 0.1, 1, s.distance * 0.1);
+    uvs.push(0, s.distance * 0.14, 1, s.distance * 0.14);
 
     if (i < samples.length - 1) {
       const a = i * 2;
@@ -259,30 +309,47 @@ function buildColoredSegmentStrip(samples, innerOffset, outerOffset, heightOffse
   return geom;
 }
 
-function buildDashedCenterLine(samples, halfLineWidth, heightOffset, indexOffset = 0) {
+/**
+ * Línea central: doble línea continua en curvas/horquillas (|curvature| > 0.012) y discontinua en rectas.
+ */
+function buildCenterLineGeometry(samples, halfLineWidth, heightOffset, indexOffset = 0) {
   const positions = [];
 
-  const pushTri = (a, b, c) => {
-    positions.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+  const pushRect = (s0, s1, offsetCenter, hw) => {
+    const a0 = s0.point
+      .clone()
+      .addScaledVector(s0.right, offsetCenter - hw)
+      .addScaledVector(s0.up, heightOffset);
+    const b0 = s0.point
+      .clone()
+      .addScaledVector(s0.right, offsetCenter + hw)
+      .addScaledVector(s0.up, heightOffset);
+    const a1 = s1.point
+      .clone()
+      .addScaledVector(s1.right, offsetCenter - hw)
+      .addScaledVector(s1.up, heightOffset);
+    const b1 = s1.point
+      .clone()
+      .addScaledVector(s1.right, offsetCenter + hw)
+      .addScaledVector(s1.up, heightOffset);
+    positions.push(a0.x, a0.y, a0.z, b0.x, b0.y, b0.z, a1.x, a1.y, a1.z);
+    positions.push(b0.x, b0.y, b0.z, b1.x, b1.y, b1.z, a1.x, a1.y, a1.z);
   };
 
   for (let i = 0; i < samples.length - 1; i++) {
-    if (Math.floor((i + indexOffset) / 2) % 2 !== 0) continue;
-
     const s0 = samples[i];
     const s1 = samples[i + 1];
+    const isDoubleSolid = Math.abs(s0.curvature) > 0.012;
 
-    const a0 = s0.point.clone().addScaledVector(s0.right, -halfLineWidth).addScaledVector(s0.up, heightOffset);
-    const b0 = s0.point.clone().addScaledVector(s0.right, halfLineWidth).addScaledVector(s0.up, heightOffset);
-    const a1 = s1.point.clone().addScaledVector(s1.right, -halfLineWidth).addScaledVector(s1.up, heightOffset);
-    const b1 = s1.point.clone().addScaledVector(s1.right, halfLineWidth).addScaledVector(s1.up, heightOffset);
-
-    pushTri(a0, b0, a1);
-    pushTri(b0, b1, a1);
+    if (isDoubleSolid) {
+      pushRect(s0, s1, -0.17, halfLineWidth * 0.72);
+      pushRect(s0, s1, 0.17, halfLineWidth * 0.72);
+    } else if (Math.floor((i + indexOffset) / 2) % 2 === 0) {
+      pushRect(s0, s1, 0, halfLineWidth);
+    }
   }
 
   if (positions.length === 0) return null;
-
   const geom = new THREE.BufferGeometry();
   geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geom.computeVertexNormals();
@@ -291,7 +358,6 @@ function buildDashedCenterLine(samples, halfLineWidth, heightOffset, indexOffset
 
 function buildTerrainSide(
   chunkSamples,
-  allSamples,
   sideSign,
   startOffset,
   theme,
@@ -300,10 +366,10 @@ function buildTerrainSide(
 ) {
   const bands = [
     { dist: 0.0, drop: -0.05 },
-    { dist: 2.8, drop: -0.5 },
-    { dist: 7.0, drop: 0.45 },
-    { dist: 12.0, drop: -1.2 },
-    { dist: 17.5, drop: -5.8 }
+    { dist: 2.8, drop: -0.45 },
+    { dist: 7.0, drop: 0.35 },
+    { dist: 12.0, drop: -1.4 },
+    { dist: 18.0, drop: -6.2 }
   ];
 
   const cols = bands.length;
@@ -315,34 +381,36 @@ function buildTerrainSide(
     const s = chunkSamples[r];
     const inMirador = zones.isMirador(s.distance, sideSign);
     const inGas = zones.isGas(s.distance, sideSign);
+    const inCasino = zones.isCasino(s.distance, sideSign);
+    const inJunction = zones.isJunction(s.distance, sideSign);
+    const downhillAlign = getDownhillAlignment(s, sideSign);
+    const isUphill = downhillAlign < -0.15;
     const rowPts = [];
 
     for (let c = 0; c < cols; c++) {
       const band = bands[c];
       let bandDist = band.dist;
       if (inMirador && c >= 1) {
-        bandDist = 3.8 + band.dist * 0.9;
+        bandDist = 4.4 + band.dist * 0.9;
       }
 
       const lateral = sideSign * (startOffset + bandDist);
       const p = s.point.clone().addScaledVector(s.right, lateral);
 
       if (c === 0) {
-        p.y += inGas ? -0.35 : band.drop;
-      } else if (inGas) {
-        // Dejar libre la plataforma plana bajo la gasolinera
-        p.y -= c >= 3 ? 3.5 : 0.42;
+        p.y += inGas || inCasino ? -0.35 : band.drop;
+      } else if (inGas || inCasino || inJunction) {
+        p.y -= c >= 3 ? 3.8 : 0.42;
       } else if (inMirador) {
-        // Caída abrupta tras el murete del mirador para abrir la vista a Barcelona y el mar
-        const miradorDrops = [-0.05, -2.4, -6.8, -14.5, -25.0];
-        p.y += miradorDrops[c] + terrainNoise(p.x, p.z) * 0.4;
+        // Caída pronunciada tras el murete del mirador para dejar 100% libre Barcelona y el Vallès
+        const miradorDrops = [-0.05, -3.5, -10.0, -19.0, -32.0];
+        p.y += miradorDrops[c] + terrainNoise(p.x, p.z) * 0.35;
       } else {
-        const cutBoost = sideSign < 0 && s.curvature < -0.008 ? 1.4 : 0;
-        const slopeBias =
-          sideSign < 0
-            ? Math.min(2.6, band.dist * 0.095) + cutBoost * (c >= 2 ? 0.8 : 0.2)
-            : -band.dist * 0.06;
-        p.y += band.drop + slopeBias + terrainNoise(p.x, p.z) * (0.45 + c * 0.38);
+        const cutBoost = isUphill && Math.abs(s.curvature) > 0.01 ? 1.5 : 0;
+        const slopeBias = isUphill
+          ? Math.min(3.5, band.dist * 0.14) + cutBoost * (c >= 2 ? 0.85 : 0.25)
+          : -band.dist * (0.09 + Math.max(0, downhillAlign) * 0.14);
+        p.y += band.drop + slopeBias + terrainNoise(p.x, p.z) * (0.42 + c * 0.34);
 
         const nearest = spatialIndex.findNearest(p.x, p.z);
         if (nearest.dist < clearanceMargin) {
@@ -365,9 +433,9 @@ function buildTerrainSide(
   const pickColor = (p, cIndex, s) => {
     if (cIndex === 0) return colSoil;
     const n = terrainNoise(p.x * 1.4, p.z * 1.4);
-    const isSteepCut = sideSign < 0 && Math.abs(s.curvature) > 0.015;
-    if ((cIndex >= 2 && n > 0.95) || (isSteepCut && cIndex >= 1 && n > 0.45)) return colRock;
-    if (cIndex === 1 && n < 0.25) return colSoil;
+    const isSteepCut = getDownhillAlignment(s, sideSign) < -0.2 && Math.abs(s.curvature) > 0.013;
+    if ((cIndex >= 2 && n > 0.92) || (isSteepCut && cIndex >= 1 && n > 0.38)) return colRock;
+    if (cIndex === 1 && n < 0.2) return colSoil;
     return n > 0 ? colGrassWarm : colGrass;
   };
 
@@ -421,8 +489,8 @@ function buildValleyFloor(samples, clearanceRadius, theme, spatialIndex) {
   minZ -= margin;
   maxZ += margin;
 
-  const segX = Math.max(24, Math.min(44, Math.round((maxX - minX) / 55)));
-  const segZ = Math.max(24, Math.min(44, Math.round((maxZ - minZ) / 55)));
+  const segX = Math.max(26, Math.min(46, Math.round((maxX - minX) / 52)));
+  const segZ = Math.max(26, Math.min(46, Math.round((maxZ - minZ) / 52)));
 
   const grid = [];
   for (let iz = 0; iz <= segZ; iz++) {
@@ -436,18 +504,18 @@ function buildValleyFloor(samples, clearanceRadius, theme, spatialIndex) {
 
       const distOut = Math.max(0, nearest.dist - (clearanceRadius + 6));
       const hill = Math.min(18, distOut * 0.085) + terrainNoise(x * 0.65, z * 0.65) * 2.2;
-      let y = nearest.sample.point.y - 6.5 + (distOut > 12 ? hill - 4 : -2);
+      let y = nearest.sample.point.y - 6.8 + (distOut > 12 ? hill - 4 : -2);
 
       // Hacer caer la ladera sur/sureste hacia la llanura de Barcelona (-84 m) para despejar vistas al mar
-      const southDrop = Math.max(0, z - (nearest.sample.point.z + 45)) * 0.38;
-      const eastDrop = Math.max(0, x - (nearest.sample.point.x + 65)) * 0.30;
+      const southDrop = Math.max(0, z - (nearest.sample.point.z + 45)) * 0.4;
+      const eastDrop = Math.max(0, x - (nearest.sample.point.x + 55)) * 0.34;
       const coastalDrop = southDrop + eastDrop;
       if (coastalDrop > 0) {
         y = Math.max(-84, y - coastalDrop);
       }
 
       if (nearest.dist < clearanceRadius + 16) {
-        y = Math.min(y, nearest.sample.point.y - 4.5);
+        y = Math.min(y, nearest.sample.point.y - 4.8);
       }
       row.push(new THREE.Vector3(x, y, z));
     }
@@ -501,7 +569,12 @@ function buildGuardrailsIntoChunks(samples, edgeOffset, theme, chunks, chunkSamp
   const activeFlags = samples.map((s) => {
     if (Math.abs(s.curvature) <= 0.011) return 0;
     const outerSide = Math.sign(s.curvature);
-    if (zones.isMirador(s.distance, outerSide) || zones.isGas(s.distance, outerSide)) {
+    if (
+      zones.isMirador(s.distance, outerSide) ||
+      zones.isGas(s.distance, outerSide) ||
+      zones.isJunction(s.distance, outerSide) ||
+      zones.isCasino(s.distance, outerSide)
+    ) {
       return 0;
     }
     return outerSide;
@@ -513,7 +586,11 @@ function buildGuardrailsIntoChunks(samples, edgeOffset, theme, chunks, chunkSamp
         if (i + gap + 1 < activeFlags.length && activeFlags[i + gap + 1] === activeFlags[i]) {
           for (let k = 1; k <= gap; k++) {
             const sk = samples[i + k];
-            if (!zones.isMirador(sk.distance, activeFlags[i]) && !zones.isGas(sk.distance, activeFlags[i])) {
+            if (
+              !zones.isMirador(sk.distance, activeFlags[i]) &&
+              !zones.isGas(sk.distance, activeFlags[i]) &&
+              !zones.isJunction(sk.distance, activeFlags[i])
+            ) {
               activeFlags[i + k] = activeFlags[i];
             }
           }
@@ -527,21 +604,14 @@ function buildGuardrailsIntoChunks(samples, edgeOffset, theme, chunks, chunkSamp
   for (let i = 0; i < activeFlags.length; i++) {
     const side = activeFlags[i];
     if (side !== 0 && (!current || current.side === side)) {
-      if (!current) {
-        current = { start: Math.max(0, i - 2), end: i, side };
-      } else {
-        current.end = Math.min(samples.length - 1, i + 2);
-      }
+      if (!current) current = { start: Math.max(0, i - 2), end: i, side };
+      else current.end = Math.min(samples.length - 1, i + 2);
     } else {
-      if (current && current.end - current.start >= 4) {
-        spans.push(current);
-      }
+      if (current && current.end - current.start >= 4) spans.push(current);
       current = side !== 0 ? { start: Math.max(0, i - 2), end: i, side } : null;
     }
   }
-  if (current && current.end - current.start >= 4) {
-    spans.push(current);
-  }
+  if (current && current.end - current.start >= 4) spans.push(current);
 
   const spansByChunk = Array.from({ length: chunks.length }, () => []);
   for (const span of spans) {
@@ -635,7 +705,7 @@ function buildGuardrailsIntoChunks(samples, edgeOffset, theme, chunks, chunkSamp
           postMatrices.push(dummy.matrix.clone());
         }
 
-        if (Math.abs(s.curvature) > 0.021 && (i - span.start) % 4 === 0) {
+        if (Math.abs(s.curvature) > 0.02 && (i - span.start) % 4 === 0) {
           dummy.position.copy(base).addScaledVector(s.up, 1.12).addScaledVector(inward, 0.04);
           const yaw = Math.atan2(-s.tangent.x, -s.tangent.z);
           dummy.rotation.set(0, yaw, 0);
@@ -680,101 +750,121 @@ function buildGuardrailsIntoChunks(samples, edgeOffset, theme, chunks, chunkSamp
 }
 
 /**
- * Muros de contención de piedra en tramos de ladera y talud (Collserola), manteniendo despejada la cámara.
+ * Muros de contención de piedra exclusivamente en el lado de ladera/montaña (nunca en el lado panorámico hacia Barcelona).
  */
 function buildRetainingWallsIntoChunks(samples, wallOffset, theme, chunks, chunkSamples, zones) {
-  const wallFlags = samples.map((s) => {
-    const side = -1;
-    if (zones.isMirador(s.distance, side) || zones.isGas(s.distance, side)) return false;
-    // En zonas de corte de montaña o tramos tempranos de subida
-    return s.curvature < -0.008 || (s.distance > 90 && s.distance < 340) || (s.distance > 1950 && s.distance < 2280);
-  });
-
-  const spans = [];
-  let current = null;
-  for (let i = 0; i < wallFlags.length; i++) {
-    if (wallFlags[i]) {
-      if (!current) current = { start: i, end: i };
-      else current.end = i;
-    } else {
-      if (current && current.end - current.start >= 6) spans.push(current);
-      current = null;
-    }
-  }
-  if (current && current.end - current.start >= 6) spans.push(current);
-
-  const spansByChunk = Array.from({ length: chunks.length }, () => []);
-  for (const span of spans) {
-    const chunkIdx = Math.min(
-      chunks.length - 1,
-      Math.floor(((span.start + span.end) * 0.5) / chunkSamples)
-    );
-    spansByChunk[chunkIdx].push(span);
-    const chunk = chunks[chunkIdx];
-    chunk.userData.startDist = Math.min(chunk.userData.startDist, samples[span.start].distance);
-    chunk.userData.endDist = Math.max(chunk.userData.endDist, samples[span.end].distance);
-  }
-
-  const colStone = new THREE.Color(theme.stoneWall || 0x998e7d);
-  const colDark = new THREE.Color(theme.stoneDark || 0x7b7162);
-  const colCap = new THREE.Color(theme.stoneCap || 0xbcb19f);
+  const colStone = new THREE.Color(theme.stoneWall || 0xa39580);
+  const colDark = new THREE.Color(theme.stoneDark || 0x7b6f5e);
+  const colCap = new THREE.Color(theme.stoneCap || 0xc9bda9);
   const wallMat = new THREE.MeshLambertMaterial({
     vertexColors: true,
     flatShading: true
   });
 
-  for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
-    const chunkSpans = spansByChunk[cIdx];
-    if (chunkSpans.length === 0) continue;
+  for (const side of [-1, 1]) {
+    const wallFlags = samples.map((s) => {
+      if (
+        zones.isMirador(s.distance, side) ||
+        zones.isGas(s.distance, side) ||
+        zones.isJunction(s.distance, side) ||
+        zones.isCasino(s.distance, side)
+      ) {
+        return false;
+      }
+      const isUphill = getDownhillAlignment(s, side) < -0.22;
+      if (!isUphill) return false;
+      return (
+        Math.abs(s.curvature) > 0.009 ||
+        (s.distance > 90 && s.distance < 340) ||
+        (s.distance > 2050 && s.distance < 2680)
+      );
+    });
 
-    const positions = [];
-    const colors = [];
-
-    const pushTri = (a, b, c, col) => {
-      positions.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
-      colors.push(col.r, col.g, col.b, col.r, col.g, col.b, col.r, col.g, col.b);
-    };
-
-    for (const span of chunkSpans) {
-      for (let i = span.start; i < span.end; i++) {
-        const s0 = samples[i];
-        const s1 = samples[i + 1];
-
-        const h = 2.05;
-        const base0 = s0.point.clone().addScaledVector(s0.right, -wallOffset).addScaledVector(s0.up, -0.35);
-        const top0 = s0.point.clone().addScaledVector(s0.right, -(wallOffset + 0.55)).addScaledVector(s0.up, h);
-        const back0 = s0.point.clone().addScaledVector(s0.right, -(wallOffset + 1.45)).addScaledVector(s0.up, h);
-
-        const base1 = s1.point.clone().addScaledVector(s1.right, -wallOffset).addScaledVector(s1.up, -0.35);
-        const top1 = s1.point.clone().addScaledVector(s1.right, -(wallOffset + 0.55)).addScaledVector(s1.up, h);
-        const back1 = s1.point.clone().addScaledVector(s1.right, -(wallOffset + 1.45)).addScaledVector(s1.up, h);
-
-        const faceCol = i % 2 === 0 ? colStone : colDark;
-        // Cara frontal inclinada hacia el carril (+right)
-        pushTri(base0, base1, top0, faceCol);
-        pushTri(top0, base1, top1, faceCol);
-        // Coronación superior (+up)
-        pushTri(top0, top1, back0, colCap);
-        pushTri(back0, top1, back1, colCap);
+    const spans = [];
+    let current = null;
+    for (let i = 0; i < wallFlags.length; i++) {
+      if (wallFlags[i]) {
+        if (!current) current = { start: i, end: i };
+        else current.end = i;
+      } else {
+        if (current && current.end - current.start >= 6) spans.push(current);
+        current = null;
       }
     }
+    if (current && current.end - current.start >= 6) spans.push(current);
 
-    if (positions.length > 0) {
-      const geom = new THREE.BufferGeometry();
-      geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-      geom.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-      geom.computeVertexNormals();
+    const spansByChunk = Array.from({ length: chunks.length }, () => []);
+    for (const span of spans) {
+      const chunkIdx = Math.min(
+        chunks.length - 1,
+        Math.floor(((span.start + span.end) * 0.5) / chunkSamples)
+      );
+      spansByChunk[chunkIdx].push(span);
+      chunks[chunkIdx].userData.startDist = Math.min(
+        chunks[chunkIdx].userData.startDist,
+        samples[span.start].distance
+      );
+      chunks[chunkIdx].userData.endDist = Math.max(
+        chunks[chunkIdx].userData.endDist,
+        samples[span.end].distance
+      );
+    }
 
-      const mesh = new THREE.Mesh(geom, wallMat);
-      mesh.receiveShadow = true;
-      mesh.castShadow = false;
-      chunks[cIdx].add(mesh);
+    for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
+      const chunkSpans = spansByChunk[cIdx];
+      if (chunkSpans.length === 0) continue;
+
+      const positions = [];
+      const colors = [];
+      const pushTri = (a, b, c, col) => {
+        positions.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+        colors.push(col.r, col.g, col.b, col.r, col.g, col.b, col.r, col.g, col.b);
+      };
+
+      for (const span of chunkSpans) {
+        for (let i = span.start; i < span.end; i++) {
+          const s0 = samples[i];
+          const s1 = samples[i + 1];
+          const h = 2.05;
+          const base0 = s0.point.clone().addScaledVector(s0.right, side * wallOffset).addScaledVector(s0.up, -0.35);
+          const top0 = s0.point.clone().addScaledVector(s0.right, side * (wallOffset + 0.55)).addScaledVector(s0.up, h);
+          const back0 = s0.point.clone().addScaledVector(s0.right, side * (wallOffset + 1.45)).addScaledVector(s0.up, h);
+
+          const base1 = s1.point.clone().addScaledVector(s1.right, side * wallOffset).addScaledVector(s1.up, -0.35);
+          const top1 = s1.point.clone().addScaledVector(s1.right, side * (wallOffset + 0.55)).addScaledVector(s1.up, h);
+          const back1 = s1.point.clone().addScaledVector(s1.right, side * (wallOffset + 1.45)).addScaledVector(s1.up, h);
+
+          const faceCol = i % 2 === 0 ? colStone : colDark;
+          if (side < 0) {
+            pushTri(base0, base1, top0, faceCol);
+            pushTri(top0, base1, top1, faceCol);
+            pushTri(top0, top1, back0, colCap);
+            pushTri(back0, top1, back1, colCap);
+          } else {
+            pushTri(base0, top0, base1, faceCol);
+            pushTri(top0, top1, base1, faceCol);
+            pushTri(top0, back0, top1, colCap);
+            pushTri(back0, back1, top1, colCap);
+          }
+        }
+      }
+
+      if (positions.length > 0) {
+        const geom = new THREE.BufferGeometry();
+        geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        geom.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+        geom.computeVertexNormals();
+        const mesh = new THREE.Mesh(geom, wallMat);
+        mesh.receiveShadow = true;
+        mesh.castShadow = false;
+        chunks[cIdx].add(mesh);
+      }
     }
   }
 }
 
 /**
- * Bosque mediterráneo de Collserola (pinos + encinas con variación tonal) respetando miradores, gasolinera y curvas.
+ * Bosque mediterráneo de Collserola (pinos parasol, encinas, cipreses mediterráneos, rocas y matas de hierba Poly Speed).
  */
 function buildCollserolaForest(
   samples,
@@ -790,26 +880,46 @@ function buildCollserolaForest(
 
   const pinePlacementsByChunk = Array.from({ length: chunks.length }, () => []);
   const oakPlacementsByChunk = Array.from({ length: chunks.length }, () => []);
+  const cypressPlacementsByChunk = Array.from({ length: chunks.length }, () => []);
   const rockPlacementsByChunk = Array.from({ length: chunks.length }, () => []);
+  const grassPlacementsByChunk = Array.from({ length: chunks.length }, () => []);
   let treeCount = 0;
   let rockCount = 0;
 
-  const stride = Math.max(1, Math.round(samples.length / 560));
-  const maxTrees = Math.max(260, Math.min(1150, Math.round(totalLength * 0.17)));
+  const stride = Math.max(1, Math.round(samples.length / 600));
+  const maxTrees = Math.max(300, Math.min(1250, Math.round(totalLength * 0.19)));
   const maxRocks = Math.max(90, Math.min(350, Math.round(totalLength * 0.055)));
 
   for (let i = 4; i < samples.length - 4; i += stride) {
     const s = samples[i];
     const chunkIdx = Math.min(chunks.length - 1, Math.floor(i / chunkSamples));
 
+    // Briznas de hierba Poly Speed en cunetas limpias fuera de gasolinera/miradores
+    for (const gSide of [-1, 1]) {
+      if (zones.isMirador(s.distance, gSide) || zones.isGas(s.distance, gSide)) continue;
+      if (rand() < 0.72) {
+        const gDist = clearanceRadius + 0.8 + rand() * 3.8;
+        const gx = s.point.x + s.right.x * gSide * gDist + (rand() - 0.5) * 1.6;
+        const gz = s.point.z + s.right.z * gSide * gDist + (rand() - 0.5) * 1.6;
+        if (spatialIndex.isClearOfRoad(gx, gz, clearanceRadius + 0.4) && !zones.isPointBlocked(gx, gz)) {
+          grassPlacementsByChunk[chunkIdx].push({
+            x: gx,
+            y: s.point.y - 0.15,
+            z: gz,
+            scale: 0.7 + rand() * 0.65,
+            rotY: rand() * Math.PI * 2,
+            tone: rand()
+          });
+        }
+      }
+    }
+
     for (let attempt = 0; attempt < 2; attempt++) {
       const side = rand() > 0.46 ? 1 : -1;
-      // En curvas cerradas, despejar más el interior para mantener visibilidad limpia en apaisado
-      const isInnerTightCurve =
-        Math.abs(s.curvature) > 0.016 && Math.sign(s.curvature) === -side;
-      const curveSightMargin = isInnerTightCurve ? 6.5 : 2.8;
+      const isInnerTightCurve = Math.abs(s.curvature) > 0.016 && Math.sign(s.curvature) === -side;
+      const curveSightMargin = isInnerTightCurve ? 6.5 : 3.0;
 
-      const distOut = clearanceRadius + 4.2 + (isInnerTightCurve ? 4.0 : 0) + rand() * 32;
+      const distOut = clearanceRadius + 4.4 + (isInnerTightCurve ? 4.0 : 0) + rand() * 34;
       const x = s.point.x + s.right.x * side * distOut + (rand() - 0.5) * 4;
       const z = s.point.z + s.right.z * side * distOut + (rand() - 0.5) * 4;
 
@@ -818,46 +928,42 @@ function buildCollserolaForest(
 
       const nearest = spatialIndex.findNearest(x, z);
       const ns = nearest.sample;
-      const actualSide =
-        (x - ns.point.x) * ns.right.x + (z - ns.point.z) * ns.right.z >= 0 ? 1 : -1;
+      const actualSide = (x - ns.point.x) * ns.right.x + (z - ns.point.z) * ns.right.z >= 0 ? 1 : -1;
       if (zones.isMirador(ns.distance, actualSide)) continue;
+
       const dShoulder = Math.max(0, nearest.dist - clearanceRadius);
-      // Coincidir con las bandas exactas de buildTerrainSide ([0->-0.05, 2.8->-0.5, 7->0.45, 12->-1.2, 17.5->-5.8])
       let bandDrop;
-      if (dShoulder <= 2.8) {
-        bandDrop = THREE.MathUtils.lerp(-0.05, -0.5, dShoulder / 2.8);
-      } else if (dShoulder <= 7.0) {
-        bandDrop = THREE.MathUtils.lerp(-0.5, 0.45, (dShoulder - 2.8) / 4.2);
-      } else if (dShoulder <= 12.0) {
-        bandDrop = THREE.MathUtils.lerp(0.45, -1.2, (dShoulder - 7.0) / 5.0);
-      } else if (dShoulder <= 17.5) {
-        bandDrop = THREE.MathUtils.lerp(-1.2, -5.8, (dShoulder - 12.0) / 5.5);
-      } else {
-        bandDrop = -6.5 + Math.min(2.0, (dShoulder - 17.5) * 0.06);
-      }
+      if (dShoulder <= 2.8) bandDrop = THREE.MathUtils.lerp(-0.05, -0.45, dShoulder / 2.8);
+      else if (dShoulder <= 7.0) bandDrop = THREE.MathUtils.lerp(-0.45, 0.35, (dShoulder - 2.8) / 4.2);
+      else if (dShoulder <= 12.0) bandDrop = THREE.MathUtils.lerp(0.35, -1.4, (dShoulder - 7.0) / 5.0);
+      else if (dShoulder <= 18.0) bandDrop = THREE.MathUtils.lerp(-1.4, -6.2, (dShoulder - 12.0) / 6.0);
+      else bandDrop = -6.8 + Math.min(2.0, (dShoulder - 18.0) * 0.06);
+
+      const downhillAlign = getDownhillAlignment(ns, actualSide);
+      const isUphill = downhillAlign < -0.15;
       const slopeBias =
-        dShoulder <= 17.5
-          ? side < 0
-            ? Math.min(2.4, dShoulder * 0.09)
-            : -dShoulder * 0.055
-          : -1.5;
-      const y = nearest.sample.point.y + bandDrop + slopeBias + terrainNoise(x, z) * 0.75;
+        dShoulder <= 18.0
+          ? isUphill
+            ? Math.min(3.2, dShoulder * 0.13)
+            : -dShoulder * (0.08 + Math.max(0, downhillAlign) * 0.12)
+          : -1.8;
+
+      const y = ns.point.y + bandDrop + slopeBias + terrainNoise(x, z) * 0.72;
 
       if (rand() < 0.78 && treeCount < maxTrees) {
         const entry = {
           x,
           y,
           z,
-          scale: 0.78 + rand() * 0.72,
+          scale: 0.8 + rand() * 0.72,
           rotY: rand() * Math.PI * 2,
           tone: rand(),
           variant: rand() > 0.5 ? 1 : 0
         };
-        if (rand() < 0.62) {
-          pinePlacementsByChunk[chunkIdx].push(entry);
-        } else {
-          oakPlacementsByChunk[chunkIdx].push(entry);
-        }
+        const rType = rand();
+        if (rType < 0.54) pinePlacementsByChunk[chunkIdx].push(entry);
+        else if (rType < 0.88) oakPlacementsByChunk[chunkIdx].push(entry);
+        else cypressPlacementsByChunk[chunkIdx].push(entry);
         treeCount++;
       } else if (rockCount < maxRocks) {
         rockPlacementsByChunk[chunkIdx].push({
@@ -865,7 +971,7 @@ function buildCollserolaForest(
           y: y - 0.28,
           z,
           sx: 0.65 + rand() * 1.25,
-          sy: 0.45 + rand() * 0.80,
+          sy: 0.45 + rand() * 0.8,
           sz: 0.65 + rand() * 1.15,
           rotY: rand() * Math.PI * 2,
           rotX: (rand() - 0.5) * 0.4
@@ -875,13 +981,10 @@ function buildCollserolaForest(
     }
   }
 
-  // Geometrías compartidas de Pino mediterráneo (copa parasol)
+  // Geometrías compartidas
   const trunkGeom = new THREE.CylinderGeometry(0.18, 0.3, 2.6, 5, 1, true);
   trunkGeom.translate(0, 1.0, 0);
-  const trunkMat = new THREE.MeshLambertMaterial({
-    color: theme.trunk,
-    flatShading: true
-  });
+  const trunkMat = new THREE.MeshLambertMaterial({ color: theme.trunk, flatShading: true });
 
   const pineLowerGeom = new THREE.ConeGeometry(1.75, 2.1, 5);
   pineLowerGeom.translate(0, 2.8, 0);
@@ -889,29 +992,30 @@ function buildCollserolaForest(
   pineTopGeom.scale(1.25, 0.52, 1.25);
   pineTopGeom.translate(0, 3.85, 0);
 
-  // Geometrías compartidas de Encina mediterránea (tronco robusto y copa densa redondeada)
   const oakTrunkGeom = new THREE.CylinderGeometry(0.24, 0.36, 1.9, 5, 1, true);
   oakTrunkGeom.translate(0, 0.75, 0);
   const oakCrownGeom = new THREE.DodecahedronGeometry(1.65, 0);
   oakCrownGeom.scale(1.22, 0.88, 1.18);
   oakCrownGeom.translate(0, 2.35, 0);
 
-  const canopyColorMat = new THREE.MeshLambertMaterial({
-    color: 0xffffff,
-    flatShading: true
-  });
+  const cypressGeom = new THREE.ConeGeometry(0.95, 5.8, 6);
+  cypressGeom.translate(0, 3.2, 0);
 
+  const grassGeom = new THREE.ConeGeometry(0.45, 0.72, 4);
+  grassGeom.translate(0, 0.36, 0);
+
+  const canopyColorMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true });
   const rockGeom = new THREE.OctahedronGeometry(0.95, 0);
-  const rockMat = new THREE.MeshLambertMaterial({
-    color: theme.rock,
-    flatShading: true
-  });
+  const rockMat = new THREE.MeshLambertMaterial({ color: theme.rock, flatShading: true });
 
   const colPineDark = new THREE.Color(theme.pineDark);
   const colPineLight = new THREE.Color(theme.pineLight);
-  const colPineWarm = new THREE.Color(theme.pineWarm || 0x5c8040);
-  const colOakDark = new THREE.Color(theme.holmOakDark || 0x294425);
-  const colOakLight = new THREE.Color(theme.holmOakLight || 0x456b38);
+  const colPineWarm = new THREE.Color(theme.pineWarm || 0x6ca340);
+  const colOakDark = new THREE.Color(theme.holmOakDark || 0x264a22);
+  const colOakLight = new THREE.Color(theme.holmOakLight || 0x457c35);
+  const colCypress = new THREE.Color(0x234728);
+  const colGrassA = new THREE.Color(theme.grass);
+  const colGrassB = new THREE.Color(theme.grassWarm);
 
   const dummy = new THREE.Object3D();
   const tmpColor = new THREE.Color();
@@ -920,7 +1024,9 @@ function buildCollserolaForest(
     const chunk = chunks[cIdx];
     const pines = pinePlacementsByChunk[cIdx];
     const oaks = oakPlacementsByChunk[cIdx];
+    const cypresses = cypressPlacementsByChunk[cIdx];
     const rocksList = rockPlacementsByChunk[cIdx];
+    const grasses = grassPlacementsByChunk[cIdx];
 
     if (pines.length > 0) {
       const trunks = new THREE.InstancedMesh(trunkGeom, trunkMat, pines.length);
@@ -936,16 +1042,12 @@ function buildCollserolaForest(
         canopiesA.setMatrixAt(idx, dummy.matrix);
         canopiesB.setMatrixAt(idx, dummy.matrix);
 
-        tmpColor.copy(colPineDark).lerp(colPineLight, t.tone * 0.45);
+        tmpColor.copy(colPineDark).lerp(colPineLight, t.tone * 0.5);
         canopiesA.setColorAt(idx, tmpColor);
-
         tmpColor.copy(colPineLight).lerp(colPineWarm, t.tone);
         canopiesB.setColorAt(idx, tmpColor);
       });
 
-      trunks.castShadow = false;
-      canopiesA.castShadow = false;
-      canopiesB.castShadow = false;
       canopiesA.receiveShadow = true;
       canopiesB.receiveShadow = true;
       if (canopiesA.instanceColor) canopiesA.instanceColor.needsUpdate = true;
@@ -972,13 +1074,43 @@ function buildCollserolaForest(
         oakCrowns.setColorAt(idx, tmpColor);
       });
 
-      oakTrunks.castShadow = false;
-      oakCrowns.castShadow = false;
       oakCrowns.receiveShadow = true;
       if (oakCrowns.instanceColor) oakCrowns.instanceColor.needsUpdate = true;
-
       chunk.add(oakTrunks, oakCrowns);
       chunk.userData.shadowCasters.push(oakCrowns);
+    }
+
+    if (cypresses.length > 0) {
+      const cypTrunks = new THREE.InstancedMesh(oakTrunkGeom, trunkMat, cypresses.length);
+      const cypCrowns = new THREE.InstancedMesh(cypressGeom, canopyColorMat, cypresses.length);
+      cypresses.forEach((t, idx) => {
+        dummy.position.set(t.x, t.y - 0.35, t.z);
+        dummy.rotation.set(0, t.rotY, 0);
+        dummy.scale.setScalar(t.scale * 0.95);
+        dummy.updateMatrix();
+        cypTrunks.setMatrixAt(idx, dummy.matrix);
+        cypCrowns.setMatrixAt(idx, dummy.matrix);
+        cypCrowns.setColorAt(idx, colCypress);
+      });
+      cypCrowns.receiveShadow = true;
+      if (cypCrowns.instanceColor) cypCrowns.instanceColor.needsUpdate = true;
+      chunk.add(cypTrunks, cypCrowns);
+      chunk.userData.shadowCasters.push(cypCrowns);
+    }
+
+    if (grasses.length > 0) {
+      const grassMesh = new THREE.InstancedMesh(grassGeom, canopyColorMat, grasses.length);
+      grasses.forEach((g, idx) => {
+        dummy.position.set(g.x, g.y, g.z);
+        dummy.rotation.set(0, g.rotY, 0);
+        dummy.scale.set(g.scale, g.scale * 1.1, g.scale);
+        dummy.updateMatrix();
+        grassMesh.setMatrixAt(idx, dummy.matrix);
+        tmpColor.copy(colGrassA).lerp(colGrassB, g.tone);
+        grassMesh.setColorAt(idx, tmpColor);
+      });
+      if (grassMesh.instanceColor) grassMesh.instanceColor.needsUpdate = true;
+      chunk.add(grassMesh);
     }
 
     if (rocksList.length > 0) {
@@ -990,7 +1122,6 @@ function buildCollserolaForest(
         dummy.updateMatrix();
         rocks.setMatrixAt(idx, dummy.matrix);
       });
-      rocks.castShadow = false;
       rocks.receiveShadow = true;
       chunk.add(rocks);
     }
@@ -1078,9 +1209,14 @@ export function buildTrack(trackData) {
     };
   };
 
-  // Zonas especiales de Gasolinera Meroil y Miradores para abrir vistas y evitar árboles/quitamiedos
+  // Zonas especiales reales de BP-1417
   const gasCfg = trackData.landmarks?.gasStation || null;
   const gasSample = gasCfg ? sampleAtDistance(gasCfg.distance) : null;
+  const casinoCfg = trackData.landmarks?.casinoRuins || null;
+  const casinoSample = casinoCfg ? sampleAtDistance(casinoCfg.distance) : null;
+  const collCfg = trackData.landmarks?.collErola || null;
+  const collSample = collCfg ? sampleAtDistance(collCfg.distance) : null;
+  const paellaCfg = trackData.landmarks?.paellaHairpin || null;
   const viewpointsCfg = trackData.landmarks?.viewpoints || [];
   const vpAnchors = viewpointsCfg.map((vp) => ({
     cfg: vp,
@@ -1094,15 +1230,23 @@ export function buildTrack(trackData) {
       return vpAnchors.some((vp) => vp.cfg.side === side && dist >= vp.start && dist <= vp.end);
     },
     isGas(dist, side) {
-      return Boolean(
-        gasCfg && gasCfg.side === side && Math.abs(dist - gasCfg.distance) <= 25
-      );
+      return Boolean(gasCfg && gasCfg.side === side && Math.abs(dist - gasCfg.distance) <= 28);
+    },
+    isCasino(dist, side) {
+      return Boolean(casinoCfg && casinoCfg.side === side && Math.abs(dist - casinoCfg.distance) <= 24);
+    },
+    isJunction(dist, side) {
+      return Boolean(collCfg && collCfg.side === side && Math.abs(dist - collCfg.distance) <= 22);
     },
     isPointBlocked(x, z) {
-      if (gasSample) {
-        const dx = x - gasSample.point.x;
-        const dz = z - gasSample.point.z;
-        if (dx * dx + dz * dz < 39 * 39) return true;
+      if (gasSample && (x - gasSample.point.x) ** 2 + (z - gasSample.point.z) ** 2 < 40 * 40) {
+        return true;
+      }
+      if (casinoSample && (x - casinoSample.point.x) ** 2 + (z - casinoSample.point.z) ** 2 < 32 * 32) {
+        return true;
+      }
+      if (collSample && (x - collSample.point.x) ** 2 + (z - collSample.point.z) ** 2 < 28 * 28) {
+        return true;
       }
       for (const vp of vpAnchors) {
         const s = vp.sample;
@@ -1110,8 +1254,8 @@ export function buildTrack(trackData) {
         const dz = z - s.point.z;
         const outDot = (dx * s.right.x + dz * s.right.z) * vp.cfg.side;
         const tanDist = Math.abs(dx * s.tangent.x + dz * s.tangent.z);
-        // Cono despejado de 155 m hacia el exterior del mirador para ver Barcelona y el mar
-        if (outDot > -16 && outDot < 155 && tanDist < 105) {
+        // Despejar un cono amplio (190 m) desde el mirador para vista limpia sobre Barcelona
+        if (outDot > -16 && outDot < 190 && tanDist < 120) {
           return true;
         }
       }
@@ -1127,10 +1271,15 @@ export function buildTrack(trackData) {
   const shoulderW = trackData.shoulderWidth;
   const CHUNK_SAMPLES = 96;
   const spatialIndex = createSampleSpatialIndex(samples, 45);
+  const knockableProps = [];
+  const nightLights = [];
 
-  const asphaltMat = new THREE.MeshLambertMaterial({
-    color: theme.asphalt,
-    flatShading: true
+  const asphaltTex = createAsphaltTexture();
+  const asphaltMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: asphaltTex,
+    roughness: 0.88,
+    metalness: 0.08
   });
   const markingMat = new THREE.MeshLambertMaterial({
     color: theme.marking,
@@ -1149,7 +1298,6 @@ export function buildTrack(trackData) {
   const colWhite = new THREE.Color(theme.curbWhite);
   const colShoulder = new THREE.Color(theme.shoulder);
 
-  // 1-4. Chunks de calzada, líneas, arcenes/bordillos y faldas laterales
   const chunks = [];
   for (let startIdx = 0; startIdx < samples.length - 1; startIdx += CHUNK_SAMPLES) {
     const endIdx = Math.min(samples.length - 1, startIdx + CHUNK_SAMPLES);
@@ -1182,7 +1330,7 @@ export function buildTrack(trackData) {
     rightEdge.receiveShadow = true;
     chunkGroup.add(leftEdge, rightEdge);
 
-    const centerLineGeom = buildDashedCenterLine(chunkSamples, 0.12, 0.042, startIdx);
+    const centerLineGeom = buildCenterLineGeometry(chunkSamples, 0.12, 0.042, startIdx);
     if (centerLineGeom) {
       const centerLine = new THREE.Mesh(centerLineGeom, markingMat);
       centerLine.receiveShadow = true;
@@ -1224,11 +1372,11 @@ export function buildTrack(trackData) {
     chunkGroup.add(leftShoulder, rightShoulder);
 
     const leftTerrain = new THREE.Mesh(
-      buildTerrainSide(chunkSamples, samples, -1, halfW + shoulderW, theme, spatialIndex, zones),
+      buildTerrainSide(chunkSamples, -1, halfW + shoulderW, theme, spatialIndex, zones),
       terrainMat
     );
     const rightTerrain = new THREE.Mesh(
-      buildTerrainSide(chunkSamples, samples, 1, halfW + shoulderW, theme, spatialIndex, zones),
+      buildTerrainSide(chunkSamples, 1, halfW + shoulderW, theme, spatialIndex, zones),
       terrainMat
     );
     leftTerrain.receiveShadow = true;
@@ -1242,11 +1390,11 @@ export function buildTrack(trackData) {
   const valleyFloor = buildValleyFloor(samples, halfW + shoulderW, theme, spatialIndex);
   group.add(valleyFloor);
 
-  // 5. Quitamiedos en curvas exteriores y muros de contención en ladera
+  // Quitamiedos en curvas exteriores y muros de piedra en cortes de montaña reales
   buildGuardrailsIntoChunks(samples, halfW + shoulderW + 0.25, theme, chunks, CHUNK_SAMPLES, zones);
   buildRetainingWallsIntoChunks(samples, halfW + shoulderW + 0.35, theme, chunks, CHUNK_SAMPLES, zones);
 
-  // 6. Bosque de Collserola (pinos + encinas) y rocas
+  // Bosque de Collserola + hierba Poly Speed
   buildCollserolaForest(
     samples,
     halfW + shoulderW,
@@ -1258,20 +1406,27 @@ export function buildTrack(trackData) {
     zones
   );
 
-  // 7. Gasolinera Meroil L'Arrabassada y Miradores panorámicos integrados por chunk
+  // Hitos específicos reales de Barcelona & L'Arrabassada
+  group.add(
+    buildUrbanStartBarcelona(sampleAtDistance, trackData.roadWidth, shoulderW, spatialIndex, nightLights)
+  );
+  group.add(
+    buildHillsideNeighborhoods(sampleAtDistance, trackData.roadWidth, shoulderW, spatialIndex, nightLights)
+  );
+
+  if (trackData.landmarks?.santJeroni) {
+    const sjSample = sampleAtDistance(trackData.landmarks.santJeroni.distance);
+    const sjChunkIdx = Math.min(chunks.length - 1, Math.floor(sjSample.index / CHUNK_SAMPLES));
+    chunks[sjChunkIdx].add(buildSantJeroniWall(sjSample, trackData.roadWidth, shoulderW));
+  }
+
   const sectors = [];
   if (gasCfg && gasSample) {
     const gasChunkIdx = Math.min(chunks.length - 1, Math.floor(gasSample.index / CHUNK_SAMPLES));
-    const gasGroup = buildGasStation(gasSample, trackData.roadWidth, shoulderW, gasCfg);
+    const gasGroup = buildGasStation(gasSample, trackData.roadWidth, shoulderW, gasCfg, nightLights);
     chunks[gasChunkIdx].add(gasGroup);
-    chunks[gasChunkIdx].userData.startDist = Math.min(
-      chunks[gasChunkIdx].userData.startDist,
-      gasCfg.distance - 30
-    );
-    chunks[gasChunkIdx].userData.endDist = Math.max(
-      chunks[gasChunkIdx].userData.endDist,
-      gasCfg.distance + 30
-    );
+    chunks[gasChunkIdx].userData.startDist = Math.min(chunks[gasChunkIdx].userData.startDist, gasCfg.distance - 35);
+    chunks[gasChunkIdx].userData.endDist = Math.max(chunks[gasChunkIdx].userData.endDist, gasCfg.distance + 35);
     if (gasCfg.sectorId) {
       sectors.push({
         id: gasCfg.sectorId,
@@ -1282,9 +1437,39 @@ export function buildTrack(trackData) {
     }
   }
 
+  if (paellaCfg) {
+    const paellaSample = sampleAtDistance(paellaCfg.distance);
+    const paellaChunkIdx = Math.min(chunks.length - 1, Math.floor(paellaSample.index / CHUNK_SAMPLES));
+    chunks[paellaChunkIdx].add(
+      buildRevoltPaella(
+        samples,
+        sampleAtDistance,
+        trackData.roadWidth,
+        shoulderW,
+        paellaCfg,
+        knockableProps
+      )
+    );
+    if (paellaCfg.sectorId) {
+      sectors.push({
+        id: paellaCfg.sectorId,
+        name: paellaCfg.name,
+        label: paellaCfg.sectorLabel,
+        distance: paellaCfg.distance
+      });
+    }
+  }
+
   for (const vp of vpAnchors) {
     const vpChunkIdx = Math.min(chunks.length - 1, Math.floor(vp.sample.index / CHUNK_SAMPLES));
-    const miradorGroup = buildMirador(samples, trackData.roadWidth, shoulderW, vp.cfg, theme);
+    const miradorGroup = buildMirador(
+      samples,
+      trackData.roadWidth,
+      shoulderW,
+      vp.cfg,
+      theme,
+      sampleAtDistance
+    );
     chunks[vpChunkIdx].add(miradorGroup);
     chunks[vpChunkIdx].userData.startDist = Math.min(chunks[vpChunkIdx].userData.startDist, vp.start);
     chunks[vpChunkIdx].userData.endDist = Math.max(chunks[vpChunkIdx].userData.endDist, vp.end);
@@ -1300,8 +1485,22 @@ export function buildTrack(trackData) {
   }
   sectors.sort((a, b) => a.distance - b.distance);
 
-  // 8. Silueta de Barcelona, Tibidabo, mar Mediterráneo y señalización de ruta
-  group.add(buildBarcelonaBackdrop(samples, theme));
+  if (collSample) {
+    const collChunkIdx = Math.min(chunks.length - 1, Math.floor(collSample.index / CHUNK_SAMPLES));
+    chunks[collChunkIdx].add(
+      buildCollErolaJunction(collSample, trackData.roadWidth, shoulderW, spatialIndex)
+    );
+  }
+
+  if (casinoSample) {
+    const casChunkIdx = Math.min(chunks.length - 1, Math.floor(casinoSample.index / CHUNK_SAMPLES));
+    chunks[casChunkIdx].add(buildCasinoRuins(casinoSample, trackData.roadWidth, shoulderW));
+  }
+
+  // Horizonte completo de Barcelona + Tibidabo + mar Mediterráneo + Montserrat
+  const backdropCtrl = buildBarcelonaBackdrop(samples, theme);
+  group.add(backdropCtrl.group);
+
   group.add(
     buildRoadSignage(
       samples,
@@ -1310,7 +1509,9 @@ export function buildTrack(trackData) {
       finishDistance,
       trackData.roadWidth,
       shoulderW,
-      trackData
+      trackData,
+      knockableProps,
+      nightLights
     )
   );
 
@@ -1324,7 +1525,7 @@ export function buildTrack(trackData) {
       sampleAtDistance(16),
       trackData.roadWidth,
       trackData.code || 'BP-1417',
-      `${(trackData.shortName || trackData.name || "L'ARRABASSADA").toUpperCase()} · SALIDA`,
+      "BARCELONA · PL. ALFONS COMÍN -> COLLSEROLA",
       false
     )
   );
@@ -1344,10 +1545,10 @@ export function buildTrack(trackData) {
     if (bucket === lastVisBucket) return;
     lastVisBucket = bucket;
 
-    const minVisible = carDistance - 120;
-    const maxVisible = carDistance + 560;
+    const minVisible = carDistance - 260;
+    const maxVisible = carDistance + 820;
     const minShadow = carDistance - 65;
-    const maxShadow = carDistance + 70;
+    const maxShadow = carDistance + 75;
 
     for (let i = 0; i < chunks.length; i++) {
       const chunk = chunks[i];
@@ -1363,7 +1564,76 @@ export function buildTrack(trackData) {
   };
   updateVisibility(0);
 
-  // Proyección continua de una posición 3D sobre la calzada
+  // Física ligera para conos y bolardos derribables (Poly Speed touch)
+  const resetProps = () => {
+    for (let i = 0; i < knockableProps.length; i++) {
+      const p = knockableProps[i];
+      p.knocked = false;
+      p.pos.copy(p.origin);
+      p.vel.set(0, 0, 0);
+      p.rotVel.set(0, 0, 0);
+      p.mesh.position.copy(p.origin);
+      p.mesh.rotation.set(0, 0, 0);
+    }
+  };
+
+  const updateProps = (carPos, carForward, carSpeed, dt) => {
+    let hitAny = false;
+    const absSpeed = Math.abs(carSpeed);
+
+    for (let i = 0; i < knockableProps.length; i++) {
+      const p = knockableProps[i];
+      if (!p.knocked) {
+        const dx = p.pos.x - carPos.x;
+        const dz = p.pos.z - carPos.z;
+        const dy = Math.abs(p.pos.y - carPos.y);
+        if (dy < 2.2 && dx * dx + dz * dz < (p.radius + 1.1) ** 2 && absSpeed > 2.5) {
+          p.knocked = true;
+          hitAny = true;
+          const pushScale = Math.max(7, absSpeed * 0.58);
+          p.vel.set(
+            carForward.x * pushScale + (dx * 2.5),
+            4.5 + Math.min(6, absSpeed * 0.18),
+            carForward.z * pushScale + (dz * 2.5)
+          );
+          p.rotVel.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 10, (Math.random() - 0.5) * 14);
+        }
+      } else if (p.pos.y > p.origin.y - 4 && (Math.abs(p.vel.x) > 0.05 || Math.abs(p.vel.y) > 0.05 || p.pos.y > p.origin.y)) {
+        p.vel.y -= 18 * dt;
+        p.pos.addScaledVector(p.vel, dt);
+        if (p.pos.y < p.origin.y) {
+          p.pos.y = p.origin.y;
+          p.vel.y = Math.abs(p.vel.y) > 1.8 ? -p.vel.y * 0.36 : 0;
+          p.vel.x *= 0.65;
+          p.vel.z *= 0.65;
+          p.rotVel.multiplyScalar(0.6);
+        }
+        p.mesh.position.copy(p.pos);
+        p.mesh.rotation.x += p.rotVel.x * dt;
+        p.mesh.rotation.y += p.rotVel.y * dt;
+        p.mesh.rotation.z += p.rotVel.z * dt;
+      }
+    }
+    return hitAny;
+  };
+
+  const updateEnvironment = (timeSec, atmosState) => {
+    const wetness = atmosState ? atmosState.wetness : 0;
+    const glow = atmosState ? atmosState.cityGlow : 0;
+
+    asphaltMat.roughness = THREE.MathUtils.lerp(0.88, 0.22, wetness);
+    asphaltMat.metalness = THREE.MathUtils.lerp(0.08, 0.38, wetness);
+    asphaltMat.color.setHex(wetness > 0.3 ? 0xc2ccd6 : 0xffffff);
+
+    for (let i = 0; i < nightLights.length; i++) {
+      const nl = nightLights[i];
+      const baseMin = nl.minIntensity ?? 0;
+      nl.mat.emissiveIntensity = THREE.MathUtils.lerp(baseMin, nl.maxIntensity, glow);
+    }
+
+    backdropCtrl.update(timeSec, atmosState);
+  };
+
   const segVec = new THREE.Vector3();
   const relVec = new THREE.Vector3();
   const interpPt = new THREE.Vector3();
@@ -1440,9 +1710,13 @@ export function buildTrack(trackData) {
     roadWidth: trackData.roadWidth,
     shoulderWidth: trackData.shoulderWidth,
     sectors,
+    knockableProps,
     projectPoint,
     sampleAtDistance,
-    updateVisibility
+    updateVisibility,
+    updateProps,
+    resetProps,
+    updateEnvironment
   };
 }
 

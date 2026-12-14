@@ -1,417 +1,520 @@
 import * as THREE from 'three';
-import { DEFAULT_CAR_ID, getCarSpecById } from './carCatalog.js';
 
-function normalizeAngle(angle) {
-  let a = angle;
+function clamp(v, min, max) {
+  return Math.max(min, Math.min(max, v));
+}
+
+function wrapAngle(rad) {
+  let a = rad;
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;
   return a;
 }
 
+function headingFromDir(dir) {
+  // Matches Object3D rotation around +Y with local forward = +Z:
+  // forward = (sin(h), 0, cos(h))
+  return Math.atan2(dir.x, dir.z);
+}
+
+const V_LEFT = new THREE.Vector3();
+const V_UP = new THREE.Vector3();
+const V_FWD = new THREE.Vector3();
+const M_BASIS = new THREE.Matrix4();
+
 export class CarPhysics {
-  constructor(track, carSpec = getCarSpecById(DEFAULT_CAR_ID)) {
+  constructor(track, carSpec) {
     this.track = track;
-    this.spec = carSpec || getCarSpecById(DEFAULT_CAR_ID);
+    this.spec = carSpec;
 
     this.position = new THREE.Vector3();
     this.quaternion = new THREE.Quaternion();
-    this.forward = new THREE.Vector3(0, 0, -1);
-    this.velocityForward = new THREE.Vector3(0, 0, -1);
+    this.forward = new THREE.Vector3(0, 0, 1);
 
-    // Desacoplamiento OutRun / Ridge Racer: dirección de avance vs orientación del morro
+    this.espEnabled = true;
+
+    this.speed = 0; // m/s signed forward/reverse
     this.velocityAngle = 0;
     this.carHeading = 0;
     this.driftAngle = 0;
-    this.driftDir = 0;
-    this.driftTimer = 0;
-    this.driftChargeLevel = 0;
-    this.driftFloorSpeed = 0;
 
-    // Mini-boost automático al soltar un drift cargado
-    this.driftBoostTimer = 0;
-    this.driftBoostDuration = 0;
-    this.driftBoostLevel = 0;
-    this.isDriftBoosting = false;
-    this.justTriggeredDriftBoost = 0;
-    this.justReachedDriftLevel = 0;
+    this.gear = 1;
+    this.rpm = carSpec.idleRpm || 900;
+    this.justShifted = null;
+    this.shiftCooldown = 0;
+    this.throttlePrev = 0;
+    this.justLiftedTurbo = false;
 
-    this.speed = 0;
-    this.steer = 0;
-    this.boost = 65; // 0..100
+    this.boost = 70;
     this.topSpeedKmh = 0;
 
     this.isDrifting = false;
     this.isBoosting = false;
-    this.isBraking = false;
+    this.isDriftBoosting = false;
+    this.driftDuration = 0;
+    this.driftChargeLevel = 0; // 0..3
+    this.driftMiniBoostTimer = 0;
+
+    // Poly Speed Drift Scoring
+    this.activeDriftPoints = 0;
+    this.driftMultiplier = 1.0;
+    this.totalDriftScore = 0;
+    this.justBankedDrift = 0;
+    this.justLostDrift = false;
+    this.driftGraceTimer = 0;
+
     this.isOffRoad = false;
-    this.accelRatio = 0;
+    this.wallScrape = false;
+    this.prevScrape = false;
 
-    this.projection = null;
-    this.hintIndex = 0;
+    this.distance = 0;
+    this.progress = 0;
+    this.lateralOffset = 0;
+    this.roadIndex = 0;
+    this.roadSample = null;
+    this.curvature = 0;
 
-    // Vectores temporales sin asignaciones por frame
-    this._up = new THREE.Vector3();
-    this._fwd = new THREE.Vector3();
-    this._velFwd = new THREE.Vector3();
-    this._right = new THREE.Vector3();
-    this._back = new THREE.Vector3();
-    this._basis = new THREE.Matrix4();
-
-    this.reset();
+    this.reset(5, 0);
   }
 
-  // Compatibilidad con código previo que consultaba yaw / slipAngle
-  get yaw() {
-    return this.carHeading;
+  setCarSpec(newSpec) {
+    this.spec = newSpec;
+    const maxCap = newSpec.boostCapacity || 100;
+    this.boost = clamp(this.boost, 0, maxCap);
   }
 
-  get slipAngle() {
-    return this.driftAngle;
+  applyCustomization(tunedSpec) {
+    this.setCarSpec(tunedSpec);
   }
 
-  setCarSpec(carSpec) {
-    this.spec = carSpec || getCarSpecById(DEFAULT_CAR_ID);
-    this.reset();
+  setEspEnabled(enabled) {
+    this.espEnabled = Boolean(enabled);
   }
 
-  reset(startDistance = 5) {
-    const startSample = this.track.sampleAtDistance(startDistance);
-    const startAngle = Math.atan2(-startSample.tangent.x, -startSample.tangent.z);
+  toggleEsp() {
+    this.espEnabled = !this.espEnabled;
+    return this.espEnabled;
+  }
 
-    this.position.copy(startSample.point);
-    this.position.y += 0.02;
-    this.velocityAngle = startAngle;
-    this.carHeading = startAngle;
+  reset(startDistance = 5, laneOffset = 0) {
+    const sample = this.track.sampleAtDistance(startDistance);
+    this.roadSample = sample;
+    this.roadIndex = sample.index;
+    this.distance = sample.distance;
+    this.progress = clamp(sample.distance / Math.max(1, this.track.finishDistance), 0, 1);
+    this.lateralOffset = laneOffset;
+    this.curvature = sample.curvature || 0;
+
+    this.position.copy(sample.point).addScaledVector(sample.right, laneOffset);
+    const h = headingFromDir(sample.tangent);
+    this.velocityAngle = h;
+    this.carHeading = h;
     this.driftAngle = 0;
-    this.driftDir = 0;
-    this.driftTimer = 0;
-    this.driftChargeLevel = 0;
-    this.driftFloorSpeed = 0;
-
-    this.driftBoostTimer = 0;
-    this.driftBoostDuration = 0;
-    this.driftBoostLevel = 0;
-    this.isDriftBoosting = false;
-    this.justTriggeredDriftBoost = 0;
-    this.justReachedDriftLevel = 0;
-
     this.speed = 0;
-    this.steer = 0;
-    this.boost = 65;
     this.topSpeedKmh = 0;
+
+    this.gear = 1;
+    this.rpm = this.spec.idleRpm || 900;
+    this.justShifted = null;
+    this.shiftCooldown = 0;
+    this.throttlePrev = 0;
+    this.justLiftedTurbo = false;
+
+    this.boost = Math.min(this.spec.boostCapacity || 100, 75);
     this.isDrifting = false;
     this.isBoosting = false;
-    this.isBraking = false;
+    this.isDriftBoosting = false;
+    this.driftDuration = 0;
+    this.driftChargeLevel = 0;
+    this.driftMiniBoostTimer = 0;
+
+    this.activeDriftPoints = 0;
+    this.driftMultiplier = 1.0;
+    this.totalDriftScore = 0;
+    this.justBankedDrift = 0;
+    this.justLostDrift = false;
+    this.driftGraceTimer = 0;
+
     this.isOffRoad = false;
-    this.accelRatio = 0;
-    this.hintIndex = startSample.index;
-    this.projection = this.track.projectPoint(this.position, this.hintIndex);
-    this._syncTransform();
+    this.wallScrape = false;
+    this.prevScrape = false;
+
+    this._updateTransformFromHeading(sample.up);
   }
 
-  update(input, dt, allowDrive = true) {
+  _updateTransformFromHeading(roadUp) {
+    const sinH = Math.sin(this.carHeading);
+    const cosH = Math.cos(this.carHeading);
+    // Project horizontal heading onto road tangent plane so car pitches cleanly up/down BP-1417 grade!
+    V_FWD.set(sinH, 0, cosH);
+    const dotUp = V_FWD.dot(roadUp);
+    V_FWD.addScaledVector(roadUp, -dotUp).normalize();
+
+    V_UP.copy(roadUp).normalize();
+    V_LEFT.crossVectors(V_UP, V_FWD).normalize();
+    // Re-orthogonalize forward just in case
+    V_FWD.crossVectors(V_LEFT, V_UP).normalize();
+
+    this.forward.copy(V_FWD);
+    M_BASIS.makeBasis(V_LEFT, V_UP, V_FWD);
+    this.quaternion.setFromRotationMatrix(M_BASIS);
+  }
+
+  _bankActiveDrift() {
+    if (this.activeDriftPoints >= 45) {
+      const banked = Math.round(this.activeDriftPoints * this.driftMultiplier);
+      this.totalDriftScore += banked;
+      this.justBankedDrift = banked;
+    }
+    this.activeDriftPoints = 0;
+    this.driftMultiplier = 1.0;
+    this.driftGraceTimer = 0;
+  }
+
+  _loseActiveDrift() {
+    if (this.activeDriftPoints >= 60) {
+      this.justLostDrift = true;
+    }
+    this.activeDriftPoints = 0;
+    this.driftMultiplier = 1.0;
+    this.driftGraceTimer = 0;
+  }
+
+  update(input, dt, allowDrive = true, atmosState = null) {
+    const safeDt = Math.min(dt, 0.05);
+    this.justShifted = null;
+    this.justLiftedTurbo = false;
+    this.justBankedDrift = 0;
+    this.justLostDrift = false;
+    this.wallScrape = false;
+
     const spec = this.spec;
-    const throttle = allowDrive ? input.throttle : 0;
-    const brakeInput = allowDrive ? input.brake : 0;
-    const steerInput = allowDrive ? input.steer : 0;
-    const driftKey = allowDrive ? input.drift : false;
-    const touchDriftBrake = allowDrive ? input.touchDriftBrake : false;
-    const boostKey = allowDrive ? input.boost : false;
+    const boostMax = spec.boostCapacity || 100;
+    const boostMult = spec.boostPower || 1.24;
+    const weatherGrip = atmosState?.gripMultiplier ?? 1.0;
+    const espMult = this.espEnabled ? 1.0 : 0.84;
+    const effGrip = spec.gripFactor * weatherGrip * espMult;
 
-    const gripFactor = spec.gripFactor ?? 1.0;
-    const driftFactor = spec.driftFactor ?? 1.0;
-    const boostRate = spec.boostRate ?? 1.0;
-    const driftSpeedRetention = spec.driftSpeedRetention ?? 0.92;
-    const driftAngleMin = spec.driftAngleMin ?? 0.35;
-    const driftAngleMax = spec.driftAngleMax ?? 0.65;
-    const driftTurnMult = spec.driftTurnMult ?? 1.4;
-    const driftRecoveryRate = spec.driftRecoveryRate ?? 10.0;
+    const throttle = allowDrive ? clamp(input?.throttle || 0, 0, 1) : 0;
+    const brake = allowDrive ? clamp(input?.brake || 0, 0, 1) : 0;
+    const steer = allowDrive ? clamp(input?.steer || 0, -1, 1) : 0;
+    const wantDrift = allowDrive && Boolean(input?.handbrake || input?.drift);
+    const wantBoost = allowDrive && Boolean(input?.boost);
 
-    this.justTriggeredDriftBoost = 0;
-    this.justReachedDriftLevel = 0;
-
-    // Suavizado rápido de dirección (+1 izquierda, -1 derecha)
-    const steerSnap = 9.0 + gripFactor * 1.4;
-    const steerRate = Math.abs(steerInput) > 0.01 ? steerSnap : steerSnap + 2.5;
-    this.steer += (steerInput - this.steer) * Math.min(1, dt * steerRate);
-
-    const driftEntrySpeed = Math.max(10.5, 14.5 - driftFactor * 2.0);
-    const wantsTouchDrift =
-      touchDriftBrake &&
-      ((this.isDrifting && this.speed > 9.5) ||
-        (this.speed >= driftEntrySpeed && Math.abs(steerInput) > 0.12));
-    const wantsTouchBrake = touchDriftBrake && !wantsTouchDrift && !this.isDrifting;
-
-    const effectiveBrake = Math.max(brakeInput, wantsTouchBrake ? 1 : 0);
-    const holdingDriftInput = driftKey || wantsTouchDrift;
-    const wasDrifting = this.isDrifting;
-
-    // 1. Ciclo de vida del Drift arcade (permite contravolante sin cancelar el derrape)
-    if (!wasDrifting) {
-      if (holdingDriftInput && this.speed >= driftEntrySpeed && Math.abs(steerInput) > 0.12) {
-        this.isDrifting = true;
-        this.driftDir = Math.sign(steerInput);
-        this.driftTimer = 0;
-        this.driftChargeLevel = 0;
-        this.driftFloorSpeed = Math.max(11.5, this.speed * driftSpeedRetention);
-      }
-    } else {
-      if (!holdingDriftInput || this.speed < 9.5) {
-        this.isDrifting = false;
-      }
+    // Detect turbo lift for BOV audio cue
+    if (this.throttlePrev > 0.72 && throttle < 0.25 && this.speed > 18) {
+      this.justLiftedTurbo = true;
     }
+    this.throttlePrev = throttle;
 
-    // 2. Mini-boost de salida al soltar el drift (nivel 1 a 0.8s, nivel 2 a 1.6s)
-    if (wasDrifting && !this.isDrifting) {
-      if (this.driftChargeLevel >= 1) {
-        const level = this.driftChargeLevel;
-        this.driftBoostLevel = level;
-        this.driftBoostDuration = level >= 2 ? 1.15 : 0.65;
-        this.driftBoostTimer = this.driftBoostDuration;
-        this.justTriggeredDriftBoost = level;
-
-        const kick = level >= 2 ? 5.2 : 3.0;
-        const capWithCatapult = spec.topSpeed * 1.29 + (level >= 2 ? 4.0 : 2.0);
-        this.speed = Math.min(capWithCatapult, this.speed + kick);
-        this.boost = Math.min(100, this.boost + (level >= 2 ? 12 : 6));
-      }
-      this.driftDir = 0;
-      this.driftTimer = 0;
-      this.driftChargeLevel = 0;
-    }
-
-    if (this.driftBoostTimer > 0) {
-      this.driftBoostTimer = Math.max(0, this.driftBoostTimer - dt);
-      if (this.driftBoostTimer === 0) {
-        this.driftBoostLevel = 0;
-      }
-    }
-    this.isDriftBoosting = this.driftBoostTimer > 0;
-
-    // 3. Carga de nivel durante el derrape y gestión de Nitro manual
-    this.isBoosting = boostKey && this.boost > 2.5 && this.speed > 5;
+    // 1) Boost & Mini-Boost logic
+    this.isBoosting = wantBoost && this.boost > 2 && this.speed > 4;
     if (this.isBoosting) {
-      this.boost = Math.max(0, this.boost - 29 * dt);
-    }
-
-    if (this.isDrifting) {
-      const prevLevel = this.driftChargeLevel;
-      this.driftTimer += dt * boostRate;
-      if (this.driftTimer >= 1.6) {
-        this.driftChargeLevel = 2;
-      } else if (this.driftTimer >= 0.8) {
-        this.driftChargeLevel = 1;
-      }
-      if (this.driftChargeLevel > prevLevel) {
-        this.justReachedDriftLevel = this.driftChargeLevel;
-      }
-
-      if (!this.isBoosting) {
-        const chargeIntensity = 0.72 + Math.min(0.45, Math.abs(this.steer) * 0.45);
-        this.boost = Math.min(100, this.boost + 26 * boostRate * chargeIntensity * dt);
-      }
-    } else if (!this.isBoosting && this.speed > 14 && !this.isOffRoad) {
-      this.boost = Math.min(100, this.boost + 3.5 * boostRate * dt);
-    }
-
-    // 4. Aceleración, freno y conservación de velocidad en drift (>= 92%)
-    const catapultSpeedBonus = this.isDriftBoosting
-      ? this.driftBoostLevel >= 2
-        ? 11.5
-        : 7.0
-      : 0;
-    const baseMaxForward = this.isBoosting ? spec.topSpeed * 1.29 : spec.topSpeed;
-    const maxForwardSpeed = Math.max(baseMaxForward, spec.topSpeed + catapultSpeedBonus);
-    const maxReverseSpeed = -12;
-
-    const catapultAccelBonus = this.isDriftBoosting
-      ? this.driftBoostLevel >= 2
-        ? 22
-        : 14
-      : 0;
-    const accelForce = (this.isBoosting ? spec.acceleration * 1.48 : spec.acceleration) + catapultAccelBonus;
-    const brakeForce = 33 + gripFactor * 2.5;
-
-    let longitudinalAccel = 0;
-    this.isBraking = false;
-
-    if (this.isBoosting || this.isDriftBoosting) {
-      longitudinalAccel += accelForce;
-    } else if (throttle > 0) {
-      const speedRatio = Math.max(0, this.speed / maxForwardSpeed);
-      longitudinalAccel += throttle * accelForce * (1 - speedRatio * 0.38);
-    }
-
-    if (effectiveBrake > 0) {
-      if (this.speed > 1.5) {
-        longitudinalAccel -= effectiveBrake * brakeForce;
-        this.isBraking = true;
-      } else {
-        longitudinalAccel -= effectiveBrake * 15;
-        this.isBraking = true;
-      }
-    }
-
-    // En drift hay leve arrastre lateral compensado por la retención mínima (>= 92%) según tracción
-    const offRoadDrag = gripFactor >= 1.2 ? 0.95 : 1.45;
-    const cornerScrub = this.isDrifting
-      ? Math.abs(this.driftAngle) * Math.max(0.18, 0.52 - (gripFactor - 0.9) * 0.45)
-      : 0;
-    const rollingDrag = this.isOffRoad ? offRoadDrag : 0.34 + cornerScrub;
-    const aeroDrag = 0.0085 * Math.abs(this.speed);
-    longitudinalAccel -= this.speed * (rollingDrag + aeroDrag);
-
-    this.speed += longitudinalAccel * dt;
-    this.speed = THREE.MathUtils.clamp(this.speed, maxReverseSpeed, maxForwardSpeed);
-
-    // Garantizar retención mínima >= 92% durante el drift mientras aceleramos sin frenar
-    if (
-      this.isDrifting &&
-      effectiveBrake === 0 &&
-      (throttle > 0 || this.isBoosting || this.isDriftBoosting)
-    ) {
-      const minCornerSpeed = Math.min(this.driftFloorSpeed, maxForwardSpeed);
-      if (this.speed < minCornerSpeed) {
-        this.speed = this.isOffRoad ? Math.max(this.speed, minCornerSpeed * 0.94) : minCornerSpeed;
-      }
-    }
-
-    if (Math.abs(this.speed) < 0.15 && throttle === 0 && effectiveBrake === 0) {
-      this.speed = 0;
-    }
-
-    this.accelRatio = THREE.MathUtils.clamp(longitudinalAccel / spec.acceleration, -1, 1);
-
-    // 5. Giro de velocityAngle (trayectoria) y driftAngle (morro hacia el interior)
-    const speedFactor = THREE.MathUtils.clamp(Math.abs(this.speed) / 10, 0, 1);
-    const reverseSign = this.speed >= -0.1 ? 1 : -1;
-    const highSpeedStability = 0.32 - Math.min(0.16, (gripFactor - 0.9) * 0.35);
-    const highSpeedDamp =
-      1 - THREE.MathUtils.clamp((Math.abs(this.speed) - 26) / 65, 0, highSpeedStability);
-
-    if (this.isDrifting) {
-      // insideSteer ∈ [-1, +1]: +1 cierra la trazada hacia el interior, -1 la abre con contravolante
-      const insideSteer = this.steer * this.driftDir;
-      const radiusMod = 0.58 + insideSteer * 0.42;
-      const driftTurnRate = spec.turnRate * driftTurnMult * radiusMod;
-
-      this.velocityAngle = normalizeAngle(
-        this.velocityAngle + this.driftDir * driftTurnRate * speedFactor * highSpeedDamp * dt
-      );
-
-      const targetMag = THREE.MathUtils.lerp(
-        driftAngleMin,
-        driftAngleMax,
-        (insideSteer + 1) * 0.5
-      );
-      const targetDriftAngle = this.driftDir * targetMag;
-      this.driftAngle += (targetDriftAngle - this.driftAngle) * Math.min(1, dt * 8.5);
+      this.boost = Math.max(0, this.boost - 24 * safeDt);
     } else {
-      this.velocityAngle = normalizeAngle(
-        this.velocityAngle + this.steer * spec.turnRate * speedFactor * highSpeedDamp * reverseSign * dt
-      );
-      this.driftAngle += (0 - this.driftAngle) * Math.min(1, dt * driftRecoveryRate);
-      if (Math.abs(this.driftAngle) < 0.004) this.driftAngle = 0;
+      // Passive slow regen + faster regen when driving fast cleanly
+      const passiveRegen = this.speed > 20 && !this.isOffRoad ? 3.5 : 1.5;
+      this.boost = Math.min(boostMax, this.boost + passiveRegen * safeDt);
     }
 
-    this.carHeading = normalizeAngle(this.velocityAngle + this.driftAngle);
-
-    // 6. Avance en plano XZ siguiendo velocityAngle (desacoplado de carHeading)
-    const vx = -Math.sin(this.velocityAngle) * this.speed;
-    const vz = -Math.cos(this.velocityAngle) * this.speed;
-    this.position.x += vx * dt;
-    this.position.z += vz * dt;
-
-    let proj = this.track.projectPoint(this.position, this.hintIndex);
-    this.hintIndex = proj.index;
-
-    if (proj.distance < 1.5 && this.speed < 0) {
-      this.speed = 0;
-      const clampSample = this.track.sampleAtDistance(1.5);
-      this.position.x = clampSample.point.x + clampSample.right.x * proj.lateralOffset;
-      this.position.z = clampSample.point.z + clampSample.right.z * proj.lateralOffset;
-      proj = this.track.projectPoint(this.position, this.hintIndex);
+    if (this.driftMiniBoostTimer > 0) {
+      this.driftMiniBoostTimer = Math.max(0, this.driftMiniBoostTimer - safeDt);
+      this.isDriftBoosting = true;
+    } else {
+      this.isDriftBoosting = false;
     }
+
+    const activeBoostScale = this.isBoosting
+      ? boostMult
+      : this.isDriftBoosting
+      ? 1.15
+      : 1.0;
+
+    // 2) Longitudinal Acceleration / Braking / Coasting / Off-road Drag
+    const grade = this.roadSample ? this.roadSample.tangent.y : 0; // uphill positive
+    const gradeForce = -grade * 4.2;
+
+    const maxSpeed =
+      spec.topSpeed *
+      activeBoostScale *
+      (this.isOffRoad ? 0.64 : 1.0) *
+      (atmosState?.isRain ? 0.96 : 1.0);
+
+    if (throttle > 0) {
+      if (this.speed < 0) {
+        this.speed += spec.acceleration * 1.9 * throttle * safeDt;
+      } else {
+        const speedRatio = clamp(this.speed / Math.max(1, maxSpeed), 0, 1.35);
+        const accelCurve = Math.max(0.18, 1.15 - speedRatio * 0.85);
+        this.speed += spec.acceleration * accelCurve * activeBoostScale * throttle * safeDt;
+      }
+    } else if (brake > 0) {
+      if (this.speed > 0.6) {
+        this.speed -= 34 * clamp(weatherGrip, 0.75, 1.05) * brake * safeDt;
+      } else {
+        // Reverse
+        this.speed = Math.max(-16, this.speed - 14 * brake * safeDt);
+      }
+    } else {
+      // Engine braking + aero roll drag
+      const drag = 4.8 + Math.abs(this.speed) * 0.16;
+      if (Math.abs(this.speed) <= drag * safeDt) {
+        this.speed = 0;
+      } else {
+        this.speed -= Math.sign(this.speed) * drag * safeDt;
+      }
+    }
+
+    if (this.isOffRoad && this.speed > 8) {
+      this.speed -= (this.speed * 0.65 + 4) * safeDt;
+    }
+
+    if (allowDrive && Math.abs(this.speed) > 2) {
+      this.speed += gradeForce * safeDt;
+    }
+
+    // Clamp speeds smoothly
+    if (this.speed > maxSpeed) {
+      this.speed += (maxSpeed - this.speed) * Math.min(1, safeDt * 4.5);
+    }
+
+    // 3) Arcade OutRun / Ridge Racer Decoupled Drift & Steering Physics
+    const absSpeed = Math.abs(this.speed);
+    const canDrift =
+      absSpeed > 13.5 &&
+      (wantDrift || (this.isDrifting && Math.abs(this.driftAngle) > 0.1 && Math.abs(steer) > 0.18));
+
+    const speedTurnFactor = clamp(absSpeed / 12, 0, 1) * (1 - clamp((absSpeed - 42) / 90, 0, 0.25));
+    const maxAngle = spec.driftAngleMax * (this.espEnabled ? 1.0 : 1.24) * (atmosState?.isRain ? 1.12 : 1.0);
+    const minAngle = spec.driftAngleMin;
+
+    if (canDrift && (Math.abs(steer) > 0.08 || Math.abs(this.driftAngle) > 0.08)) {
+      if (!this.isDrifting) {
+        this.isDrifting = true;
+        this.driftDuration = 0;
+        this.driftChargeLevel = 0;
+      }
+
+      // Direction sign: steer < 0 (left) produces positive visual driftAngle (+Y yaw toward left)
+      const driftInputDir =
+        Math.abs(steer) > 0.08
+          ? -Math.sign(steer)
+          : Math.sign(this.driftAngle) || 1;
+
+      const targetSlip =
+        driftInputDir *
+        clamp(
+          minAngle + (maxAngle - minAngle) * (Math.abs(steer) * 0.78 + (wantDrift ? 0.28 : 0.05)),
+          minAngle,
+          maxAngle
+        );
+
+      const slipBuildRate = (this.espEnabled ? 5.2 : 6.4) * spec.driftFactor;
+      this.driftAngle += (targetSlip - this.driftAngle) * Math.min(1, slipBuildRate * safeDt);
+
+      // Velocity turns cleanly with enhanced drift turn rate!
+      const turnInput = Math.abs(steer) > 0.05 ? -steer : driftInputDir * 0.52;
+      const yawVel =
+        turnInput *
+        spec.turnRate *
+        spec.driftTurnMult *
+        (0.75 + 0.35 / Math.max(0.72, effGrip)) *
+        speedTurnFactor *
+        safeDt;
+
+      this.velocityAngle = wrapAngle(this.velocityAngle + yawVel);
+
+      // Drift retains momentum around hairpins
+      const retain = 1 - (1 - spec.driftSpeedRetention) * safeDt * 1.4;
+      this.speed *= clamp(retain, 0.92, 1.0);
+
+      // Drift charge & boost refill
+      this.driftDuration += safeDt;
+      if (this.driftDuration >= 2.2) this.driftChargeLevel = 3;
+      else if (this.driftDuration >= 1.25) this.driftChargeLevel = 2;
+      else if (this.driftDuration >= 0.5) this.driftChargeLevel = 1;
+
+      this.boost = Math.min(boostMax, this.boost + spec.boostRate * 0.36 * safeDt);
+
+      // Poly Speed Drift Score accumulation (smooth on-road angle)
+      if (!this.isOffRoad && Math.abs(this.driftAngle) > 0.14) {
+        this.driftGraceTimer = 0.75;
+        const ptsPerSec = absSpeed * Math.abs(this.driftAngle) * 18.5;
+        this.activeDriftPoints += ptsPerSec * safeDt;
+        const rawMult = 1 + Math.floor(this.driftDuration / 1.1) * 0.5;
+        this.driftMultiplier = clamp(rawMult, 1.0, 5.0);
+      }
+    } else {
+      // Transition out of drift -> release Mini-Boost!
+      if (this.isDrifting) {
+        if (this.driftChargeLevel >= 1 && absSpeed > 15 && !this.isOffRoad) {
+          this.driftMiniBoostTimer = 0.45 + this.driftChargeLevel * 0.28;
+          this.boost = Math.min(boostMax, this.boost + this.driftChargeLevel * 6.5);
+        }
+        this.isDrifting = false;
+        this.driftDuration = 0;
+        this.driftChargeLevel = 0;
+      }
+
+      if (this.activeDriftPoints > 0) {
+        this.driftGraceTimer -= safeDt;
+        if (this.driftGraceTimer <= 0) {
+          this._bankActiveDrift();
+        }
+      }
+
+      // Snap/recover driftAngle cleanly back to 0 (ESP recovers faster)
+      const recRate = spec.driftRecoveryRate * (this.espEnabled ? 1.2 : 0.72);
+      this.driftAngle += (0 - this.driftAngle) * Math.min(1, recRate * safeDt);
+      if (Math.abs(this.driftAngle) < 0.005) this.driftAngle = 0;
+
+      // Normal grippy steering (forward or reverse)
+      const dirSign = this.speed >= -0.2 ? 1 : -1;
+      const steerTurn =
+        -steer *
+        dirSign *
+        spec.turnRate *
+        clamp(effGrip, 0.76, 1.22) *
+        speedTurnFactor *
+        safeDt;
+      this.velocityAngle = wrapAngle(this.velocityAngle + steerTurn);
+    }
+
+    // Without ESP on wet/high speed corners without handbrake, allow slight tail-out excitement
+    if (!this.espEnabled && !canDrift && absSpeed > 26 && Math.abs(steer) > 0.55) {
+      const naturalSlip = -steer * 0.14 * (atmosState?.isRain ? 1.45 : 1.0);
+      this.driftAngle += (naturalSlip - this.driftAngle) * Math.min(1, safeDt * 3.5);
+    }
+
+    this.carHeading = this.velocityAngle;
+
+    // 4) Advance Position along velocityAngle projected to road plane
+    const velX = Math.sin(this.velocityAngle);
+    const velZ = Math.cos(this.velocityAngle);
+    const fwdDir = new THREE.Vector3(velX, 0, velZ);
+    if (this.roadSample) {
+      const dotUp = fwdDir.dot(this.roadSample.up);
+      fwdDir.addScaledVector(this.roadSample.up, -dotUp).normalize();
+    }
+    this.position.addScaledVector(fwdDir, this.speed * safeDt);
+
+    // 5) Project onto road & snap Y + clamp within guardrails
+    const proj = this.track.projectPoint(this.position, this.roadIndex);
+    this.roadSample = proj;
+    this.roadIndex = proj.index;
+    this.distance = proj.distance;
+    this.progress = proj.progress;
+    this.lateralOffset = proj.lateralOffset;
+    this.curvature = proj.curvature;
 
     const halfRoad = this.track.roadWidth * 0.5;
-    this.isOffRoad = Math.abs(proj.lateralOffset) > halfRoad - 0.2;
-
     const maxLateral = halfRoad + this.track.shoulderWidth - 0.85;
-    if (Math.abs(proj.lateralOffset) > maxLateral) {
-      const side = Math.sign(proj.lateralOffset);
-      this.position.x = proj.point.x + proj.right.x * side * maxLateral;
-      this.position.z = proj.point.z + proj.right.z * side * maxLateral;
+    this.isOffRoad = Math.abs(this.lateralOffset) > halfRoad + 0.25;
 
-      const trackAngle = Math.atan2(-proj.tangent.x, -proj.tangent.z);
-      const angleDiff = normalizeAngle(trackAngle - this.velocityAngle);
-      this.velocityAngle = normalizeAngle(this.velocityAngle + angleDiff * Math.min(1, dt * 8.5));
-      this.driftAngle *= Math.max(0.75, 1 - 3.0 * dt);
-      this.carHeading = normalizeAngle(this.velocityAngle + this.driftAngle);
-      this.speed *= Math.max(0.9, 1 - 1.1 * dt);
+    if (Math.abs(this.lateralOffset) > maxLateral) {
+      const sign = Math.sign(this.lateralOffset);
+      this.lateralOffset = sign * maxLateral;
+      this.position.copy(proj.point).addScaledVector(proj.right, this.lateralOffset);
 
-      proj = this.track.projectPoint(this.position, this.hintIndex);
+      // Wall scrape & gentle deflection along track tangent
+      if (absSpeed > 6) {
+        this.wallScrape = true;
+        this.speed *= 0.94;
+        const tangentHeading = headingFromDir(proj.tangent);
+        const angleDiff = wrapAngle(tangentHeading - this.velocityAngle);
+        this.velocityAngle = wrapAngle(this.velocityAngle + angleDiff * 0.38);
+        this.carHeading = this.velocityAngle;
+        this.driftAngle *= 0.6;
+        if (absSpeed > 18) {
+          this._loseActiveDrift();
+        }
+      }
+    } else {
+      // Track exact asphalt elevation seamlessly
+      this.position.y = proj.point.y;
     }
 
-    this.position.y = proj.point.y + 0.02;
-    this.projection = proj;
+    this._updateTransformFromHeading(proj.up);
 
-    const kmh = Math.round(Math.abs(this.speed) * 3.6);
+    // 6) Multi-Gear Transmission & RPM calculation
+    const gearCount = spec.gears || 6;
+    const idle = spec.idleRpm || 900;
+    const redline = spec.redlineRpm || 7800;
+    const effectiveMaxMs = Math.max(30, spec.topSpeed * boostMult);
+    const speedRatio = clamp(absSpeed / effectiveMaxMs, 0, 1.05);
+
+    this.shiftCooldown = Math.max(0, this.shiftCooldown - safeDt);
+    // Target speed bands per gear
+    const gearFloat = speedRatio * gearCount;
+    const idealGear = clamp(Math.floor(gearFloat) + 1, 1, gearCount);
+    if (this.shiftCooldown <= 0 && idealGear !== this.gear) {
+      if (idealGear > this.gear) {
+        this.gear = idealGear;
+        this.justShifted = 'up';
+        this.shiftCooldown = 0.22;
+      } else if (idealGear < this.gear) {
+        this.gear = idealGear;
+        this.justShifted = 'down';
+        this.shiftCooldown = 0.18;
+      }
+    }
+
+    const lowBand = ((this.gear - 1) / gearCount) * 0.92;
+    const highBand = (this.gear / gearCount) * 1.02;
+    const inGearFrac = clamp((speedRatio - lowBand) / Math.max(0.08, highBand - lowBand), 0, 1.04);
+    const targetRpm =
+      this.speed < 0.5 && throttle > 0.1
+        ? clamp(idle + throttle * 2600, idle, redline)
+        : clamp(
+            idle + inGearFrac * (redline - idle) * (this.isDrifting ? 1.06 : 1.0) + (this.isBoosting ? 280 : 0),
+            idle,
+            redline + 180
+          );
+    this.rpm += (targetRpm - this.rpm) * Math.min(1, safeDt * 18);
+
+    const kmh = Math.round(absSpeed * 3.6);
     if (kmh > this.topSpeedKmh) this.topSpeedKmh = kmh;
 
-    this._syncTransform();
-  }
-
-  _syncTransform() {
-    const up = this.projection ? this.projection.up : this._up.set(0, 1, 0);
-
-    // Orientación visual del chasis (carHeading)
-    this._fwd.set(-Math.sin(this.carHeading), 0, -Math.cos(this.carHeading));
-    this._fwd.addScaledVector(up, -this._fwd.dot(up)).normalize();
-    this._right.crossVectors(this._fwd, up).normalize();
-    this._back.copy(this._fwd).negate();
-
-    this._basis.makeBasis(this._right, up, this._back);
-    this.quaternion.setFromRotationMatrix(this._basis);
-    this.forward.copy(this._fwd);
-
-    // Dirección real de trayectoria para la cámara (velocityAngle)
-    this._velFwd.set(-Math.sin(this.velocityAngle), 0, -Math.cos(this.velocityAngle));
-    this._velFwd.addScaledVector(up, -this._velFwd.dot(up)).normalize();
-    this.velocityForward.copy(this._velFwd);
+    this.prevScrape = this.wallScrape;
   }
 
   getState() {
-    const kmh = Math.round(Math.abs(this.speed) * 3.6);
+    const absSpeed = Math.abs(this.speed);
     return {
-      carId: this.spec.id,
-      carName: this.spec.name,
-      drivetrain: this.spec.drivetrain,
+      position: this.position,
+      quaternion: this.quaternion,
+      forward: this.forward,
       speed: this.speed,
-      speedKmh: kmh,
+      speedKmh: Math.round(absSpeed * 3.6),
       topSpeedKmh: this.topSpeedKmh,
-      steer: this.steer,
-      velocityAngle: this.velocityAngle,
-      carHeading: this.carHeading,
-      driftAngle: this.driftAngle,
-      driftDir: this.driftDir,
-      driftTimer: this.driftTimer,
-      driftChargeLevel: this.driftChargeLevel,
-      isDriftBoosting: this.isDriftBoosting,
-      driftBoostLevel: this.driftBoostLevel,
-      driftBoostProgress:
-        this.driftBoostDuration > 0 ? this.driftBoostTimer / this.driftBoostDuration : 0,
-      justTriggeredDriftBoost: this.justTriggeredDriftBoost,
-      justReachedDriftLevel: this.justReachedDriftLevel,
-      slipAngle: this.driftAngle,
+      gear: this.gear,
+      maxGears: this.spec.gears || 6,
+      rpm: Math.round(this.rpm),
+      redlineRpm: this.spec.redlineRpm || 7800,
+      justShifted: this.justShifted,
+      justLiftedTurbo: this.justLiftedTurbo,
+      espEnabled: this.espEnabled,
       boost: this.boost,
-      accelRatio: this.accelRatio,
+      boostCapacity: this.spec.boostCapacity || 100,
+      boostPct: clamp((this.boost / (this.spec.boostCapacity || 100)) * 100, 0, 100),
+      driftAngle: this.driftAngle,
       isDrifting: this.isDrifting,
       isBoosting: this.isBoosting,
-      isBraking: this.isBraking,
+      isDriftBoosting: this.isDriftBoosting,
+      driftDuration: this.driftDuration,
+      driftChargeLevel: this.driftChargeLevel,
+      activeDriftPoints: Math.round(this.activeDriftPoints),
+      driftMultiplier: this.driftMultiplier,
+      totalDriftScore: this.totalDriftScore,
+      justBankedDrift: this.justBankedDrift,
+      justLostDrift: this.justLostDrift,
       isOffRoad: this.isOffRoad,
-      distance: this.projection ? this.projection.distance : 0,
-      progress: this.projection ? this.projection.progress : 0,
-      lateralOffset: this.projection ? this.projection.lateralOffset : 0
+      wallScrape: this.wallScrape,
+      distance: this.distance,
+      progress: this.progress,
+      lateralOffset: this.lateralOffset,
+      curvature: this.curvature,
+      roadIndex: this.roadIndex,
     };
   }
 }

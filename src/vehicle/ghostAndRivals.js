@@ -1,0 +1,417 @@
+import * as THREE from 'three';
+import { getCarSpecById } from './carCatalog.js';
+import { createCarModel } from './carModel.js';
+
+const GHOST_STORAGE_KEY = 'racingspain_ghost_bp1417_v1';
+const M_BASIS = new THREE.Matrix4();
+const V_LEFT = new THREE.Vector3();
+const V_UP = new THREE.Vector3();
+const V_FWD = new THREE.Vector3();
+const TMP_POS = new THREE.Vector3();
+
+function headingFromDir(dir) {
+  return Math.atan2(dir.x, dir.z);
+}
+
+/**
+ * GhostManager: records full stage runs (from start grid <100 m) and replays best PB as a translucent cyan silhouette.
+ */
+export class GhostManager {
+  constructor(track, scene) {
+    this.track = track;
+    this.scene = scene;
+    this.bestRun = this._loadBestRun();
+
+    this.recording = [];
+    this.recordingValid = false;
+    this.lastRecordTimeMs = -1000;
+
+    // Translucent cyan ghost shell
+    this.meshGroup = new THREE.Group();
+    const shellMat = new THREE.MeshBasicMaterial({
+      color: 0x00e5ff,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+      wireframe: false,
+    });
+    const edgeMat = new THREE.LineBasicMaterial({
+      color: 0x8af6ff,
+      transparent: true,
+      opacity: 0.68,
+    });
+
+    const bodyGeo = new THREE.BoxGeometry(1.82, 0.5, 4.05);
+    const body = new THREE.Mesh(bodyGeo, shellMat);
+    body.position.set(0, 0.5, 0);
+    this.meshGroup.add(body);
+    this.meshGroup.add(new THREE.LineSegments(new THREE.EdgesGeometry(bodyGeo), edgeMat)).position.copy(body.position);
+
+    const roofGeo = new THREE.BoxGeometry(1.42, 0.42, 1.72);
+    const roof = new THREE.Mesh(roofGeo, shellMat);
+    roof.position.set(0, 0.94, -0.25);
+    this.meshGroup.add(roof);
+    const roofEdges = new THREE.LineSegments(new THREE.EdgesGeometry(roofGeo), edgeMat);
+    roofEdges.position.copy(roof.position);
+    this.meshGroup.add(roofEdges);
+
+    this.meshGroup.visible = false;
+    this.scene.add(this.meshGroup);
+
+    this.currentDistance = 0;
+  }
+
+  _loadBestRun() {
+    try {
+      const raw = window.localStorage.getItem(GHOST_STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed.bestTimeMs === 'number' && Array.isArray(parsed.samples) && parsed.samples.length > 5) {
+        return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  }
+
+  _saveBestRun(run) {
+    try {
+      window.localStorage.setItem(GHOST_STORAGE_KEY, JSON.stringify(run));
+    } catch {
+      // ignore quota
+    }
+  }
+
+  getBestTimeMs() {
+    return this.bestRun ? this.bestRun.bestTimeMs : null;
+  }
+
+  hasGhost() {
+    return Boolean(this.bestRun && this.bestRun.samples && this.bestRun.samples.length > 5);
+  }
+
+  startRun(startDist) {
+    this.recording = [];
+    this.lastRecordTimeMs = -1000;
+    this.recordingValid = startDist < 120;
+    this.currentDistance = startDist;
+  }
+
+  recordSample(timeMs, state) {
+    if (!this.recordingValid) return;
+    if (timeMs - this.lastRecordTimeMs < 100) return; // 10 Hz
+    this.lastRecordTimeMs = timeMs;
+    this.recording.push({
+      t: Math.round(timeMs),
+      d: Number(state.distance.toFixed(2)),
+      lat: Number(state.lateralOffset.toFixed(2)),
+      da: Number((state.driftAngle || 0).toFixed(3)),
+    });
+  }
+
+  finishRun(timeMs, carId) {
+    if (!this.recordingValid || this.recording.length < 10 || timeMs < 10000) return false;
+    if (!this.bestRun || timeMs < this.bestRun.bestTimeMs) {
+      const nextBest = {
+        bestTimeMs: Math.round(timeMs),
+        carId,
+        samples: this.recording,
+      };
+      this.bestRun = nextBest;
+      this._saveBestRun(nextBest);
+      return true;
+    }
+    return false;
+  }
+
+  update(timeMs, active) {
+    if (!active || !this.hasGhost()) {
+      this.meshGroup.visible = false;
+      return;
+    }
+    const samples = this.bestRun.samples;
+    if (timeMs <= 0) {
+      this.meshGroup.visible = false;
+      return;
+    }
+    const last = samples[samples.length - 1];
+    if (timeMs >= last.t) {
+      this.meshGroup.visible = false;
+      return;
+    }
+
+    // Binary search for timeMs bracket
+    let lo = 0;
+    let hi = samples.length - 2;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (samples[mid].t <= timeMs) lo = mid;
+      else hi = mid - 1;
+    }
+    const a = samples[lo];
+    const b = samples[Math.min(samples.length - 1, lo + 1)];
+    const span = Math.max(1, b.t - a.t);
+    const alpha = THREE.MathUtils.clamp((timeMs - a.t) / span, 0, 1);
+
+    const d = THREE.MathUtils.lerp(a.d, b.d, alpha);
+    const lat = THREE.MathUtils.lerp(a.lat, b.lat, alpha);
+    const da = THREE.MathUtils.lerp(a.da, b.da, alpha);
+
+    const road = this.track.sampleAtDistance(d);
+    this.currentDistance = d;
+    this.meshGroup.visible = true;
+    this.meshGroup.position.copy(road.point).addScaledVector(road.right, lat);
+
+    V_FWD.copy(road.tangent).normalize();
+    V_UP.copy(road.up).normalize();
+    V_LEFT.crossVectors(V_UP, V_FWD).normalize();
+    M_BASIS.makeBasis(V_LEFT, V_UP, V_FWD);
+    this.meshGroup.quaternion.setFromRotationMatrix(M_BASIS);
+    this.meshGroup.rotateY(da);
+  }
+
+  getMapPoint() {
+    if (!this.meshGroup.visible) return null;
+    return { x: this.meshGroup.position.x, z: this.meshGroup.position.z, d: this.currentDistance };
+  }
+
+  dispose() {
+    this.scene.remove(this.meshGroup);
+    this.meshGroup.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) o.material.dispose();
+    });
+  }
+}
+
+const RIVAL_DEFS = [
+  {
+    id: 'rival_marc',
+    tag: 'MARC · BCN',
+    carId: 'bavaria',
+    paintHex: '#00d9ff',
+    laneOffset: -2.2,
+    startOffsetDist: 8,
+    paceFactor: 0.94,
+    skill: 0.92,
+  },
+  {
+    id: 'rival_laia',
+    tag: 'LAIA · GRÀCIA',
+    carId: 'torino',
+    paintHex: '#ff3d8b',
+    laneOffset: 2.1,
+    startOffsetDist: 16,
+    paceFactor: 1.0,
+    skill: 0.97,
+  },
+  {
+    id: 'rival_oriol',
+    tag: 'ORIOL · TIBIDABO',
+    carId: 'stuttgart',
+    paintHex: '#ff6b1a',
+    laneOffset: -1.8,
+    startOffsetDist: 24,
+    paceFactor: 1.06,
+    skill: 1.02,
+  },
+];
+
+/**
+ * RivalManager: 3 autonomous AI Poly Speed rivals with curvature-aware speed, subtle rubber-banding,
+ * floating gamertag projection & live race standings.
+ */
+export class RivalManager {
+  constructor(track, scene) {
+    this.track = track;
+    this.scene = scene;
+    this.active = false;
+    this.rivals = [];
+
+    for (const def of RIVAL_DEFS) {
+      const spec = getCarSpecById(def.carId);
+      const custom = {
+        ...(spec.defaultCustom || {}),
+        paintHex: def.paintHex,
+        finish: 'gloss',
+        livery: 'stripes',
+        spoiler: 'gt_wing',
+        underglow: def.paintHex,
+      };
+      const model = createCarModel(spec, custom, { isRival: true });
+      model.root.visible = false;
+      this.scene.add(model.root);
+
+      this.rivals.push({
+        def,
+        spec,
+        model,
+        distance: def.startOffsetDist,
+        lateralOffset: def.laneOffset,
+        speed: 0,
+        driftAngle: 0,
+        isBoosting: false,
+        finished: false,
+        finishTimeMs: null,
+        position: new THREE.Vector3(),
+        quaternion: new THREE.Quaternion(),
+        forward: new THREE.Vector3(0, 0, 1),
+      });
+    }
+  }
+
+  reset(startDistance = 5, enabled = false) {
+    this.active = Boolean(enabled);
+    for (let i = 0; i < this.rivals.length; i++) {
+      const r = this.rivals[i];
+      r.distance = Math.min(this.track.finishDistance - 40, startDistance + r.def.startOffsetDist);
+      r.lateralOffset = r.def.laneOffset;
+      r.speed = 0;
+      r.driftAngle = 0;
+      r.isBoosting = false;
+      r.finished = false;
+      r.finishTimeMs = null;
+      r.model.root.visible = this.active;
+      this._syncTransform(r, 0.016);
+    }
+  }
+
+  _syncTransform(r, dt) {
+    const sample = this.track.sampleAtDistance(r.distance);
+    r.position.copy(sample.point).addScaledVector(sample.right, r.lateralOffset);
+    V_FWD.copy(sample.tangent).normalize();
+    V_UP.copy(sample.up).normalize();
+    V_LEFT.crossVectors(V_UP, V_FWD).normalize();
+    M_BASIS.makeBasis(V_LEFT, V_UP, V_FWD);
+    r.quaternion.setFromRotationMatrix(M_BASIS);
+    r.forward.copy(V_FWD);
+
+    r.model.updateVisuals(
+      {
+        position: r.position,
+        quaternion: r.quaternion,
+        forward: r.forward,
+        speed: r.speed,
+        driftAngle: r.driftAngle,
+        isBoosting: r.isBoosting,
+        isDriftBoosting: false,
+        isDrifting: Math.abs(r.driftAngle) > 0.16,
+        isOffRoad: false,
+      },
+      { steer: -r.driftAngle * 1.4, throttle: 1, brake: 0 },
+      dt,
+      this._lastAtmos
+    );
+  }
+
+  update(dt, allowDrive, playerState, raceTimeMs, atmosState = null) {
+    this._lastAtmos = atmosState;
+    if (!this.active) return;
+
+    const safeDt = Math.min(dt, 0.05);
+    const finishD = this.track.finishDistance;
+
+    for (const r of this.rivals) {
+      if (!allowDrive) {
+        this._syncTransform(r, safeDt);
+        continue;
+      }
+
+      if (r.distance >= finishD && !r.finished) {
+        r.finished = true;
+        r.finishTimeMs = raceTimeMs;
+      }
+
+      // Look ahead for curves to brake smoothly around hairpins like Revolt de la Paella
+      const ahead = this.track.sampleAtDistance(Math.min(finishD, r.distance + 45));
+      const curv = Math.abs(ahead.curvature || 0);
+      const curveLimit = curv > 0.016 ? 25.5 : curv > 0.008 ? 35.0 : r.spec.topSpeed;
+
+      // Subtle rubberbanding keeping pack exciting without feeling cheap
+      const gap = (playerState?.distance ?? r.distance) - r.distance;
+      const rubberBoost = gap > 80 ? 1.14 : gap < -120 ? 0.89 : 1.0;
+
+      const weatherMult = atmosState?.isRain ? 0.92 : 1.0;
+      const targetSpeed = Math.min(r.spec.topSpeed * r.def.paceFactor * rubberBoost, curveLimit * r.def.skill) * weatherMult;
+      const effTarget = r.finished ? 20 : targetSpeed;
+
+      const accel = effTarget > r.speed ? r.spec.acceleration * 0.72 : 24;
+      r.speed += Math.sign(effTarget - r.speed) * Math.min(Math.abs(effTarget - r.speed), accel * safeDt);
+      r.distance = Math.min(this.track.totalLength - 8, r.distance + r.speed * safeDt);
+
+      // Gentle apex hugging + boost flames on straights
+      const desiredLane = ahead.curvature * 140;
+      const targetLat = THREE.MathUtils.clamp(desiredLane + r.def.laneOffset * 0.45, -3.4, 3.4);
+      r.lateralOffset += (targetLat - r.lateralOffset) * Math.min(1, safeDt * 1.8);
+
+      const targetDrift = curv > 0.012 && r.speed > 20 ? Math.sign(ahead.curvature) * 0.24 : 0;
+      r.driftAngle += (targetDrift - r.driftAngle) * Math.min(1, safeDt * 5);
+      r.isBoosting = !r.finished && curv < 0.004 && gap > 45;
+
+      this._syncTransform(r, safeDt);
+    }
+  }
+
+  getStandings(playerDistance, playerName = 'TÚ // BCN') {
+    if (!this.active) return [];
+    const list = [
+      { id: 'player', name: playerName, distance: playerDistance, isPlayer: true, swatch: '#ffd100' },
+      ...this.rivals.map((r) => ({
+        id: r.def.id,
+        name: r.def.tag,
+        distance: r.distance,
+        isPlayer: false,
+        swatch: r.def.paintHex,
+      })),
+    ];
+    list.sort((a, b) => b.distance - a.distance);
+    return list.map((entry, idx) => ({
+      ...entry,
+      rank: idx + 1,
+      gapMeters: Math.round(entry.distance - playerDistance),
+    }));
+  }
+
+  getProjectedGamertags(camera, viewportW, viewportH, playerPos) {
+    if (!this.active) return [];
+    const tags = [];
+    for (const r of this.rivals) {
+      const distSq = r.position.distanceToSquared(playerPos);
+      if (distSq > 260 * 260) continue; // only show nearby rivals cleanly
+      TMP_POS.copy(r.position);
+      TMP_POS.y += 2.05;
+      TMP_POS.project(camera);
+      if (TMP_POS.z > 1) continue; // behind camera
+      const sx = (TMP_POS.x * 0.5 + 0.5) * viewportW;
+      const sy = (-TMP_POS.y * 0.5 + 0.5) * viewportH;
+      if (sx < -60 || sx > viewportW + 60 || sy < -40 || sy > viewportH + 40) continue;
+      tags.push({
+        id: r.def.id,
+        tag: r.def.tag,
+        swatch: r.def.paintHex,
+        x: Math.round(sx),
+        y: Math.round(sy),
+        distMeters: Math.round(Math.sqrt(distSq)),
+      });
+    }
+    return tags;
+  }
+
+  getMapPoints() {
+    if (!this.active) return [];
+    return this.rivals.map((r) => ({
+      x: r.position.x,
+      z: r.position.z,
+      swatch: r.def.paintHex,
+      d: r.distance,
+    }));
+  }
+
+  dispose() {
+    for (const r of this.rivals) {
+      this.scene.remove(r.model.root);
+      r.model.dispose();
+    }
+  }
+}

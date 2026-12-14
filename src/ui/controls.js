@@ -1,167 +1,160 @@
 export class ControlsManager {
-  constructor(rootElement, { onRestart } = {}) {
-    this.root = rootElement;
-    this.onRestart = onRestart;
-
-    this.enabled = true;
+  constructor(rootEl, hooks = {}) {
+    this.rootEl = rootEl;
+    this.hooks = hooks;
+    this.enabled = false;
     this.keys = new Set();
+
     this.touchState = {
       left: false,
       right: false,
       gas: false,
       driftBrake: false,
-      boost: false
+      boost: false,
     };
 
-    this.buttons = {};
-    this._activePointers = new Map();
+    const isCoarse =
+      typeof window !== 'undefined' &&
+      (window.matchMedia?.('(pointer: coarse)')?.matches ||
+        'ontouchstart' in window ||
+        window.innerWidth <= 860 ||
+        window.innerHeight <= 500);
+    this.touchVisible = isCoarse;
 
-    this._buildTouchUI();
-    this._bindEvents();
+    this._onKeyDown = (e) => this._handleKey(e, true);
+    this._onKeyUp = (e) => this._handleKey(e, false);
+    this._onBlur = () => {
+      this.keys.clear();
+      Object.keys(this.touchState).forEach((k) => {
+        this.touchState[k] = false;
+      });
+    };
+
+    window.addEventListener('keydown', this._onKeyDown);
+    window.addEventListener('keyup', this._onKeyUp);
+    window.addEventListener('blur', this._onBlur);
+
+    this.touchContainer = this._buildTouchControls();
+    this.rootEl.appendChild(this.touchContainer);
+    this._syncTouchVisibility();
   }
 
-  _buildTouchUI() {
-    const container = document.createElement('div');
-    container.id = 'touch-controls';
-    container.className = 'touch-controls';
-    this.container = container;
-
-    const leftCluster = document.createElement('div');
-    leftCluster.className = 'touch-cluster touch-cluster--left';
-
-    const btnLeft = this._createButton('btn-left', 'left', '◀', 'IZQ', 'touch-btn--steer');
-    const btnRight = this._createButton('btn-right', 'right', '▶', 'DER', 'touch-btn--steer');
-    leftCluster.append(btnLeft, btnRight);
-
-    const rightCluster = document.createElement('div');
-    rightCluster.className = 'touch-cluster touch-cluster--right';
-
-    const btnBoost = this._createButton('btn-boost', 'boost', 'NITRO', 'SHIFT', 'touch-btn--boost');
-    const btnDriftBrake = this._createButton(
-      'btn-drift-brake',
-      'driftBrake',
-      'FRENO',
-      'DRIFT',
-      'touch-btn--brake'
-    );
-    const btnGas = this._createButton('btn-gas', 'gas', 'GAS', 'W / ↑', 'touch-btn--gas');
-
-    rightCluster.append(btnBoost, btnDriftBrake, btnGas);
-    container.append(leftCluster, rightCluster);
-    this.root.appendChild(container);
-  }
-
-  _createButton(id, actionKey, label, subLabel, extraClass) {
-    const btn = document.createElement('button');
-    btn.id = id;
-    btn.type = 'button';
-    btn.className = `touch-btn ${extraClass}`;
-    btn.setAttribute('aria-label', label);
-    btn.dataset.action = actionKey;
-
-    const mainSpan = document.createElement('span');
-    mainSpan.className = 'touch-btn__label';
-    mainSpan.textContent = label;
-
-    const subSpan = document.createElement('span');
-    subSpan.className = 'touch-btn__sub';
-    subSpan.textContent = subLabel;
-
-    btn.append(mainSpan, subSpan);
-    this.buttons[actionKey] = btn;
-    this._activePointers.set(actionKey, new Set());
-    return btn;
-  }
-
-  _clearInputs() {
-    this.keys.clear();
-    for (const [key, set] of this._activePointers.entries()) {
-      set.clear();
-      this.touchState[key] = false;
-    }
-    this._syncButtonVisuals();
+  setHooks(hooks) {
+    this.hooks = hooks;
   }
 
   setEnabled(enabled) {
     this.enabled = Boolean(enabled);
-    this.container.classList.toggle('is-hidden', !this.enabled);
     if (!this.enabled) {
-      this._clearInputs();
+      this.keys.clear();
+      Object.keys(this.touchState).forEach((k) => {
+        this.touchState[k] = false;
+      });
+    }
+    this._syncTouchVisibility();
+  }
+
+  setTouchVisible(visible) {
+    this.touchVisible = Boolean(visible);
+    this._syncTouchVisibility();
+  }
+
+  _syncTouchVisibility() {
+    this.touchContainer.classList.toggle('is-hidden', !this.enabled || !this.touchVisible);
+  }
+
+  _handleKey(e, isDown) {
+    const tag = e.target?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+    const code = e.code;
+    if (
+      code === 'ArrowUp' ||
+      code === 'ArrowDown' ||
+      code === 'ArrowLeft' ||
+      code === 'ArrowRight' ||
+      code === 'Space'
+    ) {
+      if (this.enabled) e.preventDefault();
+    }
+
+    const k = (e.key || '').toLowerCase();
+    if (isDown) {
+      if (!this.keys.has(code)) {
+        // One-shot hotkeys
+        if (this.enabled) {
+          if (code === 'KeyT' || k === 't') this.hooks.onToggleEsp?.();
+          else if (code === 'KeyC' || k === 'c') this.hooks.onCycleCamera?.();
+          else if (code === 'KeyV' || k === 'v') this.hooks.onToggleOrbit?.();
+          else if (code === 'KeyL' || k === 'l') this.hooks.onCycleWeather?.();
+          else if (code === 'KeyR' || k === 'r') this.hooks.onRestart?.();
+          else if (code === 'KeyM' || k === 'm') this.hooks.onToggleMute?.();
+          else if (code === 'Escape' || code === 'KeyG' || k === 'g') this.hooks.onOpenGarage?.();
+        }
+      }
+      this.keys.add(code);
+    } else {
+      this.keys.delete(code);
     }
   }
 
-  _bindEvents() {
-    this._onKeyDown = (e) => {
-      if (!this.enabled) return;
+  _buildTouchControls() {
+    const wrap = document.createElement('div');
+    wrap.className = 'touch-controls is-hidden';
 
-      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
-        e.preventDefault();
-      }
-      if (e.code === 'KeyR' && !e.repeat && typeof this.onRestart === 'function') {
-        this.onRestart();
-      }
-      this.keys.add(e.code);
-      this._syncButtonVisuals();
-    };
+    const leftPad = document.createElement('div');
+    leftPad.className = 'touch-group';
+    const rightPad = document.createElement('div');
+    rightPad.className = 'touch-group';
 
-    this._onKeyUp = (e) => {
-      this.keys.delete(e.code);
-      this._syncButtonVisuals();
-    };
+    const bindBtn = (cls, label, key) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `touch-btn ${cls}`;
+      btn.textContent = label;
+      const pointerIds = new Set();
 
-    this._onBlur = () => {
-      this._clearInputs();
-    };
-
-    window.addEventListener('keydown', this._onKeyDown, { passive: false });
-    window.addEventListener('keyup', this._onKeyUp);
-    window.addEventListener('blur', this._onBlur);
-
-    Object.entries(this.buttons).forEach(([actionKey, btn]) => {
-      const pointerSet = this._activePointers.get(actionKey);
-
-      const releasePointer = (e) => {
-        if (!pointerSet.has(e.pointerId)) return;
-        pointerSet.delete(e.pointerId);
-        this.touchState[actionKey] = pointerSet.size > 0;
-        this._syncButtonVisuals();
+      const updateState = () => {
+        const active = pointerIds.size > 0;
+        this.touchState[key] = active;
+        btn.classList.toggle('is-pressed', active);
       };
 
-      btn.addEventListener(
-        'pointerdown',
-        (e) => {
-          if (!this.enabled) return;
-          e.preventDefault();
-          btn.blur();
-          pointerSet.add(e.pointerId);
-          this.touchState[actionKey] = true;
-          try {
-            btn.setPointerCapture(e.pointerId);
-          } catch {
-            // Ignorar si el navegador no soporta captura en este puntero
-          }
-          this._syncButtonVisuals();
-        },
-        { passive: false }
-      );
+      const onDown = (e) => {
+        e.preventDefault();
+        pointerIds.add(e.pointerId);
+        try {
+          btn.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore if capture unavailable
+        }
+        updateState();
+      };
 
-      btn.addEventListener('pointerup', releasePointer);
-      btn.addEventListener('pointercancel', releasePointer);
-      btn.addEventListener('lostpointercapture', releasePointer);
+      const onUpOrCancel = (e) => {
+        e.preventDefault();
+        pointerIds.delete(e.pointerId);
+        updateState();
+      };
+
+      btn.addEventListener('pointerdown', onDown);
+      btn.addEventListener('pointerup', onUpOrCancel);
+      btn.addEventListener('pointercancel', onUpOrCancel);
+      btn.addEventListener('lostpointercapture', onUpOrCancel);
       btn.addEventListener('contextmenu', (e) => e.preventDefault());
-    });
-  }
+      return btn;
+    };
 
-  _syncButtonVisuals() {
-    const state = this.getInput();
-    this.buttons.left.classList.toggle('is-active', state.steer > 0.1);
-    this.buttons.right.classList.toggle('is-active', state.steer < -0.1);
-    this.buttons.gas.classList.toggle('is-active', state.throttle > 0.1);
-    this.buttons.driftBrake.classList.toggle(
-      'is-active',
-      state.brake > 0.1 || state.drift || state.touchDriftBrake
-    );
-    this.buttons.boost.classList.toggle('is-active', state.boost);
+    leftPad.appendChild(bindBtn('btn-left', '◀', 'left'));
+    leftPad.appendChild(bindBtn('btn-right', '▶', 'right'));
+
+    rightPad.appendChild(bindBtn('btn-boost', 'NITRO', 'boost'));
+    rightPad.appendChild(bindBtn('btn-drift-brake', 'DRIFT', 'driftBrake'));
+    rightPad.appendChild(bindBtn('btn-gas', 'GAS', 'gas'));
+
+    wrap.appendChild(leftPad);
+    wrap.appendChild(rightPad);
+    return wrap;
   }
 
   getInput() {
@@ -171,31 +164,32 @@ export class ControlsManager {
         brake: 0,
         steer: 0,
         drift: false,
-        touchDriftBrake: false,
-        boost: false
+        handbrake: false,
+        boost: false,
       };
     }
 
-    const keyThrottle = this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0;
-    const keyBrake = this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0;
-    const keyLeft = this.keys.has('KeyA') || this.keys.has('ArrowLeft');
-    const keyRight = this.keys.has('KeyD') || this.keys.has('ArrowRight');
-    const keyDrift = this.keys.has('Space');
-    const keyBoost = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    const up = this.keys.has('KeyW') || this.keys.has('ArrowUp') || this.touchState.gas;
+    const down =
+      this.keys.has('KeyS') ||
+      this.keys.has('ArrowDown') ||
+      (this.touchState.driftBrake && !this.touchState.gas);
+    const left = this.keys.has('KeyA') || this.keys.has('ArrowLeft') || this.touchState.left;
+    const right = this.keys.has('KeyD') || this.keys.has('ArrowRight') || this.touchState.right;
+    const handbrake = this.keys.has('Space') || this.touchState.driftBrake;
+    const boost = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.touchState.boost;
 
-    const left = keyLeft || this.touchState.left;
-    const right = keyRight || this.touchState.right;
-
-    // +1 gira hacia la izquierda, -1 hacia la derecha
-    const steer = (left ? 1 : 0) - (right ? 1 : 0);
+    let steer = 0;
+    if (left) steer -= 1;
+    if (right) steer += 1;
 
     return {
-      throttle: Math.max(keyThrottle, this.touchState.gas ? 1 : 0),
-      brake: keyBrake,
+      throttle: up ? 1 : 0,
+      brake: down ? 1 : 0,
       steer,
-      drift: keyDrift,
-      touchDriftBrake: this.touchState.driftBrake,
-      boost: keyBoost || this.touchState.boost
+      drift: handbrake,
+      handbrake,
+      boost,
     };
   }
 
@@ -203,5 +197,6 @@ export class ControlsManager {
     window.removeEventListener('keydown', this._onKeyDown);
     window.removeEventListener('keyup', this._onKeyUp);
     window.removeEventListener('blur', this._onBlur);
+    this.touchContainer.remove();
   }
 }

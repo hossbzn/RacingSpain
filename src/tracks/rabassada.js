@@ -1,4 +1,5 @@
 import rabassadaPoints from './rabassada.json';
+import { ARRABASSADA_POIS } from './geoBarcelona.js';
 
 export const rabassadaTrack = {
   id: 'rabassada',
@@ -7,69 +8,125 @@ export const rabassadaTrack = {
   code: 'BP-1417',
   region: 'Collserola · Barcelona',
   description:
-    "Subida mítica de la Carretera de l'Arrabassada (BP-1417) entre pinar y encinar de Collserola con vistas a Barcelona, el Tibidabo y el mar Mediterráneo.",
+    "Subida real de la Carretera de l'Arrabassada (BP-1417) desde Plaça d'Alfons Comín hasta el Coll de l'Erola y el Casino, con Barcelona, Tibidabo y el Mediterráneo en su orientación real.",
   roadWidth: 12.2,
   shoulderWidth: 1.5,
   finishRunoff: 35,
   theme: {
-    skyZenith: 0x3b7bc4,
-    skyHorizon: 0xf0c999,
-    fog: 0xd6e0e8,
-    asphalt: 0x454b54,
-    marking: 0xf4f0e6,
-    curbRed: 0xd6362c,
-    curbWhite: 0xf3efe6,
-    shoulder: 0xb7a78f,
-    grass: 0x6f8443,
-    grassWarm: 0x879047,
-    soil: 0xb58357,
-    rock: 0x998e80,
-    pineLight: 0x4e7940,
-    pineDark: 0x2e532e,
-    pineWarm: 0x5c8040,
-    holmOakLight: 0x456b38,
-    holmOakDark: 0x294425,
-    trunk: 0x6b4a35,
-    stoneWall: 0x998e7d,
-    stoneDark: 0x7b7162,
-    stoneCap: 0xbcb19f,
-    guardrail: 0xc2cbd4,
-    guardrailPost: 0x5d6773,
-    sea: 0x4b89b5,
-    seaGlint: 0x6ea6cc
+    skyZenith: 0x2f7be5,
+    skyHorizon: 0xffe0b2,
+    fog: 0xd8e8f2,
+    asphalt: 0x3b414a,
+    marking: 0xf7f5ef,
+    curbRed: 0xe6392e,
+    curbWhite: 0xf7f5ef,
+    shoulder: 0xb79f80,
+    grass: 0x6ba83a,
+    grassWarm: 0x89b33e,
+    soil: 0xba824f,
+    rock: 0x9b8f7e,
+    pineLight: 0x52913c,
+    pineDark: 0x2c5c2b,
+    pineWarm: 0x6ca340,
+    holmOakLight: 0x457c35,
+    holmOakDark: 0x264a22,
+    trunk: 0x6e472f,
+    stoneWall: 0xa39580,
+    stoneDark: 0x7b6f5e,
+    stoneCap: 0xc9bda9,
+    guardrail: 0xcad3dc,
+    guardrailPost: 0x525d69,
+    sea: 0x2489c8,
+    seaGlint: 0x52b6e8
   },
+  pois: ARRABASSADA_POIS,
+  spawnPresets: [
+    { id: 'start', label: 'Sortida BCN · Km 0', distance: 5 },
+    { id: 'meroil', label: 'Meroil · Km 2.8', distance: 2660 },
+    { id: 'paella', label: 'La Paella · Km 3.8', distance: 3570 },
+    { id: 'mirador', label: 'Mirador BCN · Km 4.5', distance: 4160 }
+  ],
+  speedTraps: [
+    {
+      id: 'trap-mirador',
+      name: "RADAR MIRADOR DE L'ARRABASSADA",
+      distance: 4390,
+      targetSpeeds: [110, 145, 175]
+    }
+  ],
   landmarks: {
+    urbanStart: {
+      distance: 0,
+      endDistance: 250
+    },
+    santGenis: {
+      distance: 920,
+      vallParcDistance: 1320
+    },
+    fontBacalla: {
+      distance: 1950,
+      side: -1
+    },
+    santJeroni: {
+      distance: 2760,
+      side: -1
+    },
     gasStation: {
       name: "Meroil L'Arrabassada",
       address: "Ctra. de l'Arrabassada, 190",
-      distance: 1050,
+      distance: 2825,
       side: 1,
       sectorId: 'S1',
-      sectorLabel: "SECTOR 1 · MEROIL L'ARRABASSADA"
+      sectorLabel: 'SECTOR 1 · MEROIL (KM 2.8)'
+    },
+    paellaHairpin: {
+      name: 'Revolt de la Paella',
+      distance: 3742,
+      startDistance: 3675,
+      endDistance: 3810,
+      sectorId: 'S2',
+      sectorLabel: 'SECTOR 2 · REVOLT DE LA PAELLA (KM 3.8)'
+    },
+    collErola: {
+      name: "Coll de l'Erola · Cruïlla Tibidabo",
+      distance: 4820,
+      side: -1,
+      elevationASL: 396
+    },
+    casinoRuins: {
+      name: "Casino de l'Arrabassada",
+      distance: 5260,
+      side: 1
     },
     viewpoints: [
       {
-        name: "Mirador de l'Arrabassada",
-        distance: 1615,
-        spanBefore: 50,
-        spanAfter: 40,
+        id: 'mirador-baix',
+        name: 'Mirador Baix · Sant Genís',
+        distance: 1580,
+        spanBefore: 38,
+        spanAfter: 38,
         side: -1,
-        sectorId: 'S2',
-        sectorLabel: "SECTOR 2 · MIRADOR DE L'ARRABASSADA"
+        hasPergolas: false
       },
       {
-        name: 'Mirador de Collserola',
-        distance: 2945,
-        spanBefore: 55,
-        spanAfter: 55,
-        side: 1
+        id: 'mirador-arrabassada',
+        name: "Mirador de l'Arrabassada",
+        distance: 4310,
+        spanBefore: 68,
+        spanAfter: 72,
+        side: -1,
+        hasPergolas: true,
+        sectorId: 'S3',
+        sectorLabel: "SECTOR 3 · MIRADOR DE L'ARRABASSADA (KM 4.5)"
       },
       {
-        name: 'Balcó de Barcelona',
-        distance: 3960,
-        spanBefore: 60,
-        spanAfter: 70,
-        side: -1
+        id: 'mirador-font-groga',
+        name: 'Mirador de la Font Groga',
+        distance: 5680,
+        spanBefore: 52,
+        spanAfter: 52,
+        side: 1,
+        hasPergolas: true
       }
     ]
   },
