@@ -7,19 +7,20 @@ export const WEATHER_PRESETS = {
     id: 'day',
     label: 'Migdia',
     icon: '☀️',
-    skyZenith: '#226ce0',
-    skyMid: '#68b4f4',
-    skyHorizon: '#ffe4b8',
+    skyZenith: '#2068d8',
+    skyMid: '#64b0f0',
+    skyHorizon: '#ffe5bd',
     fogColor: 0xd8e8f4,
-    fogDensity: 0.000086,
-    sunColor: 0xfff5df,
-    sunIntensity: 2.2,
-    hemiSky: 0xfff4df,
-    hemiGround: 0x5c7c3b,
-    hemiIntensity: 1.0,
+    fogDensity: 0.000072,
+    sunColor: 0xfff0cf,
+    sunIntensity: 2.55,
+    hemiSky: 0xdff1ff,
+    hemiGround: 0x6b7c46,
+    hemiIntensity: 0.95,
     sunAzimuth: -108,
-    sunElevation: 40,
-    exposure: 1.08,
+    sunElevation: 33,
+    exposure: 1.06,
+    bloomStrength: 0.14,
     cloudColor: 0xffffff,
     cloudOpacity: 0.92,
     starOpacity: 0,
@@ -47,7 +48,8 @@ export const WEATHER_PRESETS = {
     hemiIntensity: 0.88,
     sunAzimuth: -116,
     sunElevation: 11,
-    exposure: 1.14,
+    exposure: 1.12,
+    bloomStrength: 0.38,
     cloudColor: 0xffbfa0,
     cloudOpacity: 0.88,
     starOpacity: 0.45,
@@ -76,6 +78,7 @@ export const WEATHER_PRESETS = {
     sunAzimuth: 132,
     sunElevation: 36,
     exposure: 1.04,
+    bloomStrength: 0.56,
     cloudColor: 0x1e2842,
     cloudOpacity: 0.48,
     starOpacity: 0.96,
@@ -104,6 +107,7 @@ export const WEATHER_PRESETS = {
     sunAzimuth: -96,
     sunElevation: 34,
     exposure: 0.98,
+    bloomStrength: 0.28,
     cloudColor: 0x5c6a78,
     cloudOpacity: 0.96,
     starOpacity: 0,
@@ -321,17 +325,18 @@ export class AtmosphereManager {
       window.matchMedia('(pointer: coarse)').matches;
     const shadowSize = isCoarse ? 1024 : 2048;
 
-    this.sunLight = new THREE.DirectionalLight(0xfff5df, 2.2);
+    this.sunLight = new THREE.DirectionalLight(0xfff5df, 2.55);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(shadowSize, shadowSize);
     this.sunLight.shadow.camera.near = 10;
-    this.sunLight.shadow.camera.far = 230;
-    const extent = 54;
+    this.sunLight.shadow.camera.far = 250;
+    const extent = 62;
     this.sunLight.shadow.camera.left = -extent;
     this.sunLight.shadow.camera.right = extent;
     this.sunLight.shadow.camera.top = extent;
     this.sunLight.shadow.camera.bottom = -extent;
-    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.normalBias = 0.035;
+    this.sunLight.shadow.bias = -0.0003;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
@@ -470,7 +475,8 @@ export class AtmosphereManager {
       wetness: this.preset.wetness,
       gripMultiplier: this.preset.gripMultiplier,
       headlightIntensity: this.preset.headlightIntensity,
-      cityGlow: this.preset.cityGlow
+      cityGlow: this.preset.cityGlow,
+      bloomStrength: this.preset.bloomStrength ?? 0.20,
     };
   }
 

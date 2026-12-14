@@ -186,6 +186,204 @@ function alignGroupToSample(group, sample) {
   group.quaternion.setFromRotationMatrix(basis);
 }
 
+function createRoadStencilTexture(kind, primaryText = '', secondaryText = '', turnLeft = true) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 384;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, 256, 384);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  if (kind === 'bp1417') {
+    ctx.strokeStyle = 'rgba(242, 238, 228, 0.88)';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(20, 28, 216, 328);
+
+    ctx.fillStyle = 'rgba(242, 238, 228, 0.9)';
+    ctx.font = '900 46px system-ui, -apple-system, sans-serif';
+    ctx.fillText('▲', 128, 86);
+    ctx.font = '900 66px system-ui, -apple-system, sans-serif';
+    ctx.fillText('BP', 128, 178);
+    ctx.font = '900 62px system-ui, -apple-system, sans-serif';
+    ctx.fillText('1417', 128, 268);
+  } else {
+    // Warning ring + curved arrow + speed numeral
+    ctx.strokeStyle = 'rgba(226, 56, 46, 0.88)';
+    ctx.lineWidth = 16;
+    ctx.beginPath();
+    ctx.arc(128, 236, 92, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(244, 240, 230, 0.9)';
+    ctx.font = '900 84px system-ui, -apple-system, sans-serif';
+    ctx.fillText(primaryText || '50', 128, 240);
+
+    // Directional bend arrow at top (farther ahead along tarmac)
+    ctx.strokeStyle = 'rgba(244, 240, 230, 0.9)';
+    ctx.fillStyle = 'rgba(244, 240, 230, 0.9)';
+    ctx.lineWidth = 16;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    if (turnLeft) {
+      ctx.moveTo(154, 122);
+      ctx.lineTo(154, 72);
+      ctx.quadraticCurveTo(154, 42, 92, 36);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(64, 34);
+      ctx.lineTo(106, 16);
+      ctx.lineTo(102, 58);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      ctx.moveTo(102, 122);
+      ctx.lineTo(102, 72);
+      ctx.quadraticCurveTo(102, 42, 164, 36);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(192, 34);
+      ctx.lineTo(150, 16);
+      ctx.lineTo(154, 58);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    if (secondaryText) {
+      ctx.font = '900 28px system-ui, sans-serif';
+      ctx.fillText(secondaryText, 128, 356);
+    }
+  }
+
+  // Subtle tarmac grain cutout so paint looks baked into rough asphalt
+  ctx.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 650; i++) {
+    const gx = ((i * 73) % 256);
+    const gy = ((i * 139) % 384);
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.fillRect(gx, gy, 2, 2);
+  }
+  ctx.globalCompositeOperation = 'source-over';
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function createCountdownBoardTexture(meters, bars) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 192;
+  canvas.height = 320;
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = '#ffd100';
+  ctx.fillRect(0, 0, 192, 320);
+
+  ctx.strokeStyle = '#141820';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(5, 5, 182, 310);
+
+  ctx.fillStyle = '#141820';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '900 54px system-ui, -apple-system, sans-serif';
+  ctx.fillText(`${meters}m`, 96, 62);
+
+  // Diagonal DGT/rally braking marker bars
+  for (let b = 0; b < bars; b++) {
+    const y = 128 + b * 58;
+    ctx.beginPath();
+    ctx.moveTo(24, y + 26);
+    ctx.lineTo(168, y - 6);
+    ctx.lineTo(168, y + 20);
+    ctx.lineTo(24, y + 52);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function buildSpectatorCrowdGroup(count = 6, seed = 42, spanX = 6.5) {
+  const crowd = new THREE.Group();
+  let s = seed >>> 0;
+  const rand = () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+
+  const jacketColors = [0xd8382c, 0x1d64c2, 0xefc229, 0x199e8e, 0xe8ecf0, 0xf07428, 0x2f7848];
+  const pantsMat = new THREE.MeshLambertMaterial({ color: 0x242c38, flatShading: true });
+  const skinMat = new THREE.MeshLambertMaterial({ color: 0xe6b896, flatShading: true });
+  const woodStakeMat = new THREE.MeshLambertMaterial({ color: 0x8d5b35, flatShading: true });
+  const tapeRedMat = new THREE.MeshLambertMaterial({ color: 0xe23228, flatShading: true });
+  const tapeWhiteMat = new THREE.MeshLambertMaterial({ color: 0xf7f5f0, flatShading: true });
+
+  // Rally red-white safety barrier tape + wooden stakes along local Z = +0.55
+  const stakeCount = Math.max(2, Math.round(spanX / 2.2) + 1);
+  for (let i = 0; i < stakeCount; i++) {
+    const sx = -spanX * 0.5 + (i / (stakeCount - 1)) * spanX;
+    const stake = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.05, 0.08), woodStakeMat);
+    stake.position.set(sx, 0.52, 0.55);
+    crowd.add(stake);
+
+    if (i < stakeCount - 1) {
+      const nextX = -spanX * 0.5 + ((i + 1) / (stakeCount - 1)) * spanX;
+      const segLen = nextX - sx;
+      const subSegs = 4;
+      for (let k = 0; k < subSegs; k++) {
+        const tape = new THREE.Mesh(
+          new THREE.BoxGeometry(segLen / subSegs + 0.01, 0.09, 0.03),
+          k % 2 === 0 ? tapeRedMat : tapeWhiteMat
+        );
+        tape.position.set(sx + ((k + 0.5) / subSegs) * segLen, 0.92, 0.56);
+        crowd.add(tape);
+      }
+    }
+  }
+
+  for (let i = 0; i < count; i++) {
+    const px = -spanX * 0.44 + (i / Math.max(1, count - 1)) * spanX * 0.88 + (rand() - 0.5) * 0.45;
+    const pz = -0.15 - rand() * 0.95;
+    const scaleH = 0.92 + rand() * 0.16;
+    const person = new THREE.Group();
+
+    const legs = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.72, 0.2), pantsMat);
+    legs.position.y = 0.36;
+
+    const jMat = new THREE.MeshLambertMaterial({
+      color: jacketColors[Math.floor(rand() * jacketColors.length)],
+      flatShading: true
+    });
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.56, 0.24), jMat);
+    torso.position.y = 1.0;
+
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.24, 0.22), skinMat);
+    head.position.y = 1.42;
+
+    if (rand() > 0.45) {
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.44, 0.11), jMat);
+      arm.position.set(rand() > 0.5 ? 0.27 : -0.27, 1.32, 0.06);
+      arm.rotation.z = rand() > 0.5 ? -0.35 : 0.35;
+      person.add(arm);
+    }
+
+    person.add(legs, torso, head);
+    person.scale.setScalar(scaleH);
+    person.position.set(px, 0, pz);
+    person.rotation.y = (rand() - 0.5) * 0.35;
+    crowd.add(person);
+  }
+
+  return crowd;
+}
+
 function createParkedVehicleMesh(colorHex, isTaxi = false, isMoto = false) {
   const g = new THREE.Group();
   const dark = new THREE.MeshLambertMaterial({ color: 0x1a1e26, flatShading: true });
@@ -789,6 +987,19 @@ export function buildRevoltPaella(samples, sampleAtDistance, roadWidth, shoulder
   signGroup.rotation.y = Math.atan2(-apexSample.tangent.x, -apexSample.tangent.z);
   group.add(signGroup);
 
+  // Aficionados del rally detrás de cinta roja/blanca en los accesos de La Paella
+  [
+    { d: config.distance - 24, count: 6, span: 6.2, seed: 3521 },
+    { d: config.distance + 22, count: 7, span: 7.0, seed: 3529 }
+  ].forEach((spec) => {
+    const ss = sampleAtDistance(spec.d);
+    const sOut = Math.abs(ss.curvature) > 0.008 ? Math.sign(ss.curvature) : side;
+    const crowd = buildSpectatorCrowdGroup(spec.count, spec.seed, spec.span);
+    crowd.position.copy(ss.point).addScaledVector(ss.right, sOut * (edgeOffset + 2.4));
+    crowd.rotation.y = Math.atan2(-sOut * ss.right.x, -sOut * ss.right.z);
+    group.add(crowd);
+  });
+
   return group;
 }
 
@@ -1007,6 +1218,20 @@ export function buildMirador(samples, roadWidth, shoulderWidth, vpConfig, theme,
     .addScaledVector(entrySample.right, side * (halfW + shoulderWidth + 2.3));
   signGroup.rotation.y = Math.atan2(-entrySample.tangent.x, -entrySample.tangent.z);
   group.add(signGroup);
+
+  if (vpConfig.id === 'mirador-arrabassada' && vpSamples.length >= 8) {
+    [
+      { s: vpSamples[Math.min(vpSamples.length - 2, 4)], count: 5, span: 5.5, seed: 4271 },
+      { s: vpSamples[Math.max(1, vpSamples.length - 4)], count: 6, span: 6.4, seed: 4279 }
+    ].forEach((spec) => {
+      const crowd = buildSpectatorCrowdGroup(spec.count, spec.seed, spec.span);
+      crowd.position
+        .copy(spec.s.point)
+        .addScaledVector(spec.s.right, side * (halfW + shoulderWidth + 3.6));
+      crowd.rotation.y = Math.atan2(-side * spec.s.right.x, -side * spec.s.right.z);
+      group.add(crowd);
+    });
+  }
 
   if (vpConfig.sectorId) {
     const strip = new THREE.Mesh(
@@ -1312,7 +1537,7 @@ export function buildRoadSignage(
     group.add(adult, piglet);
   });
 
-  // 4. Hitos de arista reflectantes en arcenes (iluminan bordes de noche/niebla)
+  // 4. Hitos de arista reflectantes densos (cada 28 m en ambos lados en curva, cada 38 m en recta)
   const delinPostMat = new THREE.MeshLambertMaterial({ color: 0xf4f0e6, flatShading: true });
   const delinGlowMat = new THREE.MeshStandardMaterial({
     color: 0xff9e22,
@@ -1322,19 +1547,93 @@ export function buildRoadSignage(
   });
   nightLights.push({ mat: delinGlowMat, maxIntensity: 1.5, minIntensity: 0.25 });
 
-  for (let d = 260; d < finishDistance - 80; d += 70) {
-    const s = sampleAtDistance(d);
-    const side = Math.abs(s.curvature) > 0.01 ? Math.sign(s.curvature) : 1;
-    const delin = new THREE.Group();
-    const p = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.85, 0.08), delinPostMat);
-    p.position.y = 0.42;
-    const ref = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.16, 0.1), delinGlowMat);
-    ref.position.y = 0.72;
-    delin.add(p, ref);
-    delin.position.copy(s.point).addScaledVector(s.right, side * (roadWidth * 0.5 + shoulderWidth + 0.15));
-    delin.rotation.y = Math.atan2(-s.tangent.x, -s.tangent.z);
-    group.add(delin);
+  const outerVergeEdge = roadWidth * 0.5 + Math.max(shoulderWidth, 1.7) + 0.14;
+  let delinDist = 140;
+  let delinStep = 0;
+  while (delinDist < finishDistance - 60) {
+    const s = sampleAtDistance(delinDist);
+    const isCurve = Math.abs(s.curvature) > 0.011;
+    const sides = isCurve ? [-1, 1] : delinStep % 2 === 0 ? [-1, 1] : [1];
+    for (const side of sides) {
+      const delin = new THREE.Group();
+      const p = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.85, 0.08), delinPostMat);
+      p.position.y = 0.42;
+      const ref = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.16, 0.1), delinGlowMat);
+      ref.position.y = 0.72;
+      delin.add(p, ref);
+      delin.position.copy(s.point).addScaledVector(s.right, side * outerVergeEdge);
+      delin.rotation.y = Math.atan2(-s.tangent.x, -s.tangent.z);
+      group.add(delin);
+    }
+    delinDist += isCurve ? 28 : 38;
+    delinStep++;
   }
+
+  // 4b. Señales horizontales pintadas sobre el asfalto (BP-1417 + velocidad/flecha antes de curvas)
+  const placeRoadStencil = (dist, tex, latOffset = roadWidth * 0.25) => {
+    if (dist < 18 || dist > finishDistance - 25) return;
+    const s = sampleAtDistance(dist);
+    const decal = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.2, 4.8),
+      new THREE.MeshLambertMaterial({
+        map: tex,
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3
+      })
+    );
+    decal.rotation.x = -Math.PI / 2;
+    decal.position.set(latOffset, 0.044, 0);
+    decal.receiveShadow = true;
+    const anchor = new THREE.Group();
+    anchor.add(decal);
+    alignGroupToSample(anchor, s);
+    group.add(anchor);
+  };
+
+  const texBpStencil = createRoadStencilTexture('bp1417');
+  placeRoadStencil(42, texBpStencil);
+  if (trackData.landmarks?.gasStation) {
+    placeRoadStencil(trackData.landmarks.gasStation.distance + 24, texBpStencil);
+  }
+  const miradorMain = trackData.landmarks?.viewpoints?.find((v) => v.id === 'mirador-arrabassada');
+  if (miradorMain) {
+    placeRoadStencil(miradorMain.distance + 32, texBpStencil);
+  }
+
+  const stencilCache = {};
+  let lastStencilDist = -260;
+  for (let i = 24; i < samples.length - 30; i++) {
+    const s = samples[i];
+    if (s.distance - lastStencilDist < 260) continue;
+    const absCurv = Math.abs(s.curvature);
+    if (absCurv > 0.026) {
+      const turnLeft = s.curvature > 0;
+      const speedLabel = absCurv > 0.042 ? '40' : absCurv > 0.032 ? '50' : '60';
+      const key = `${speedLabel}_${turnLeft ? 'L' : 'R'}`;
+      if (!stencilCache[key]) {
+        stencilCache[key] = createRoadStencilTexture('curve', speedLabel, 'CURVA', turnLeft);
+      }
+      placeRoadStencil(s.distance - 46, stencilCache[key]);
+      lastStencilDist = s.distance;
+    }
+  }
+
+  // 4c. Público de salida detrás de cinta de rally en Plaça d'Alfons Comín
+  [
+    { d: 28, side: -1, count: 6, span: 6.2, seed: 101 },
+    { d: 30, side: 1, count: 6, span: 6.2, seed: 107 }
+  ].forEach((spec) => {
+    const ss = sampleAtDistance(spec.d);
+    const crowd = buildSpectatorCrowdGroup(spec.count, spec.seed, spec.span);
+    crowd.position
+      .copy(ss.point)
+      .addScaledVector(ss.right, spec.side * (roadWidth * 0.5 + Math.max(shoulderWidth, 1.7) + 1.85));
+    crowd.rotation.y = Math.atan2(-spec.side * ss.right.x, -spec.side * ss.right.z);
+    group.add(crowd);
+  });
 
   // 5. Conos naranjas derribables (Poly Speed touch) en el borde de arcenes cerca de hitos
   if (knockableProps) {
@@ -1406,14 +1705,36 @@ export function buildRoadSignage(
     );
   }
   if (trackData.landmarks?.paellaHairpin) {
+    const pDist = trackData.landmarks.paellaHairpin.distance;
     addRoadBoard(
-      trackData.landmarks.paellaHairpin.distance - 165,
+      pDist - 165,
       'REVOLT DE LA PAELLA',
       'FORQUILLA 210° · 165 m',
       '#d62828',
       '#f7f5f0',
       '#f5c528'
     );
+    [
+      { offset: 150, bars: 3 },
+      { offset: 100, bars: 2 },
+      { offset: 50, bars: 1 }
+    ].forEach(({ offset, bars }) => {
+      const bDist = pDist - offset;
+      if (bDist < 30 || bDist >= finishDistance - 20) return;
+      const s = sampleAtDistance(bDist);
+      const marker = new THREE.Group();
+      const mPost = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.9, 0.12), postMat);
+      mPost.position.y = 0.95;
+      const mBoard = new THREE.Mesh(
+        new THREE.BoxGeometry(0.95, 1.55, 0.08),
+        new THREE.MeshBasicMaterial({ map: createCountdownBoardTexture(offset, bars) })
+      );
+      mBoard.position.y = 1.95;
+      marker.add(mPost, mBoard);
+      marker.position.copy(s.point).addScaledVector(s.right, rightBaseOffset + 0.35);
+      marker.rotation.y = Math.atan2(-s.tangent.x, -s.tangent.z);
+      group.add(marker);
+    });
   }
   const mainVp = trackData.landmarks?.viewpoints?.find((v) => v.id === 'mirador-arrabassada');
   if (mainVp) {

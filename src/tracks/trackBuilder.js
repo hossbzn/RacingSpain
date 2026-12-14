@@ -46,32 +46,79 @@ function getDownhillAlignment(sample, sideSign) {
 
 function createAsphaltTexture() {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = 512;
+  canvas.height = 512;
   const ctx = canvas.getContext('2d');
 
-  ctx.fillStyle = '#404650';
-  ctx.fillRect(0, 0, 256, 256);
+  // Rich deep charcoal tarmac for unmistakable road contrast against green/terracotta terrain
+  ctx.fillStyle = '#282d35';
+  ctx.fillRect(0, 0, 512, 512);
 
-  // Sutiles rodadas más oscuras en ambos carriles
-  ctx.fillStyle = 'rgba(20, 24, 30, 0.28)';
-  ctx.fillRect(36, 0, 42, 256);
-  ctx.fillRect(178, 0, 42, 256);
+  // Subtle darker outer edge gutters for road framing
+  const leftGrad = ctx.createLinearGradient(0, 0, 34, 0);
+  leftGrad.addColorStop(0, 'rgba(12, 15, 20, 0.42)');
+  leftGrad.addColorStop(1, 'rgba(12, 15, 20, 0)');
+  ctx.fillStyle = leftGrad;
+  ctx.fillRect(0, 0, 34, 512);
 
+  const rightGrad = ctx.createLinearGradient(512, 0, 478, 0);
+  rightGrad.addColorStop(0, 'rgba(12, 15, 20, 0.42)');
+  rightGrad.addColorStop(1, 'rgba(12, 15, 20, 0)');
+  ctx.fillStyle = rightGrad;
+  ctx.fillRect(478, 0, 34, 512);
+
+  // Subtle worn wheel ruts in both uphill and downhill lanes
+  ctx.fillStyle = 'rgba(14, 17, 22, 0.30)';
+  ctx.fillRect(68, 0, 48, 512);
+  ctx.fillRect(142, 0, 48, 512);
+  ctx.fillRect(322, 0, 48, 512);
+  ctx.fillRect(396, 0, 48, 512);
+
+  ctx.fillStyle = 'rgba(16, 20, 26, 0.16)';
+  ctx.fillRect(54, 0, 150, 512);
+  ctx.fillRect(308, 0, 150, 512);
+
+  // Subtle longitudinal asphalt paving seam along road spine
+  ctx.fillStyle = 'rgba(10, 12, 16, 0.36)';
+  ctx.fillRect(255, 0, 2, 512);
+
+  // Fine mineral aggregate & subtle micro-wear speckles
   const rand = mulberry32(909);
-  for (let i = 0; i < 3600; i++) {
-    const x = Math.floor(rand() * 256);
-    const y = Math.floor(rand() * 256);
-    const v = rand() > 0.5 ? 'rgba(255,255,255,0.045)' : 'rgba(10,12,16,0.08)';
-    ctx.fillStyle = v;
-    ctx.fillRect(x, y, 2, 2);
+  for (let i = 0; i < 14000; i++) {
+    const x = Math.floor(rand() * 512);
+    const y = Math.floor(rand() * 512);
+    const size = rand() > 0.78 ? 2 : 1;
+    const roll = rand();
+    if (roll > 0.62) {
+      ctx.fillStyle = 'rgba(215, 224, 238, 0.052)';
+    } else if (roll > 0.25) {
+      ctx.fillStyle = 'rgba(8, 10, 14, 0.10)';
+    } else {
+      ctx.fillStyle = 'rgba(140, 152, 170, 0.035)';
+    }
+    ctx.fillRect(x, y, size, size);
+  }
+
+  // Subtle organic transverse tar crack sealer seams
+  ctx.strokeStyle = 'rgba(11, 13, 17, 0.55)';
+  ctx.lineWidth = 2;
+  const seamYs = [96, 268, 412];
+  for (const baseY of seamYs) {
+    ctx.beginPath();
+    let curY = baseY;
+    ctx.moveTo(18, curY);
+    for (let x = 36; x <= 494; x += 26) {
+      curY += (rand() - 0.5) * 6;
+      ctx.lineTo(x, curY);
+    }
+    ctx.stroke();
   }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   return tex;
 }
 
@@ -365,17 +412,19 @@ function buildTerrainSide(
   zones
 ) {
   const bands = [
-    { dist: 0.0, drop: -0.05 },
-    { dist: 2.8, drop: -0.45 },
-    { dist: 7.0, drop: 0.35 },
-    { dist: 12.0, drop: -1.4 },
-    { dist: 18.0, drop: -6.2 }
+    { dist: 0.0, drop: -0.04 },
+    { dist: 1.8, drop: -0.18 },
+    { dist: 4.8, drop: -0.22 },
+    { dist: 9.0, drop: 0.15 },
+    { dist: 14.5, drop: -1.1 },
+    { dist: 21.0, drop: -3.8 },
+    { dist: 29.0, drop: -7.8 }
   ];
 
   const cols = bands.length;
   const rows = chunkSamples.length;
   const gridPoints = [];
-  const clearanceMargin = startOffset + 2.5;
+  const clearanceMargin = startOffset + 2.4;
 
   for (let r = 0; r < rows; r++) {
     const s = chunkSamples[r];
@@ -391,7 +440,7 @@ function buildTerrainSide(
       const band = bands[c];
       let bandDist = band.dist;
       if (inMirador && c >= 1) {
-        bandDist = 4.4 + band.dist * 0.9;
+        bandDist = 4.4 + band.dist * 0.85;
       }
 
       const lateral = sideSign * (startOffset + bandDist);
@@ -400,17 +449,17 @@ function buildTerrainSide(
       if (c === 0) {
         p.y += inGas || inCasino ? -0.35 : band.drop;
       } else if (inGas || inCasino || inJunction) {
-        p.y -= c >= 3 ? 3.8 : 0.42;
+        p.y -= c >= 4 ? 3.8 : 0.42;
       } else if (inMirador) {
         // Caída pronunciada tras el murete del mirador para dejar 100% libre Barcelona y el Vallès
-        const miradorDrops = [-0.05, -3.5, -10.0, -19.0, -32.0];
-        p.y += miradorDrops[c] + terrainNoise(p.x, p.z) * 0.35;
+        const miradorDrops = [-0.04, -1.8, -5.2, -10.8, -18.5, -27.0, -36.0];
+        p.y += miradorDrops[c] + terrainNoise(p.x, p.z) * 0.32;
       } else {
-        const cutBoost = isUphill && Math.abs(s.curvature) > 0.01 ? 1.5 : 0;
+        const cutBoost = isUphill && Math.abs(s.curvature) > 0.01 ? 1.45 : 0;
         const slopeBias = isUphill
-          ? Math.min(3.5, band.dist * 0.14) + cutBoost * (c >= 2 ? 0.85 : 0.25)
-          : -band.dist * (0.09 + Math.max(0, downhillAlign) * 0.14);
-        p.y += band.drop + slopeBias + terrainNoise(p.x, p.z) * (0.42 + c * 0.34);
+          ? Math.min(5.2, band.dist * 0.16) + cutBoost * (c >= 2 ? 0.85 : 0.25)
+          : -band.dist * (0.085 + Math.max(0, downhillAlign) * 0.13);
+        p.y += band.drop + slopeBias + terrainNoise(p.x, p.z) * (0.28 + c * 0.22);
 
         const nearest = spatialIndex.findNearest(p.x, p.z);
         if (nearest.dist < clearanceMargin) {
@@ -424,19 +473,49 @@ function buildTerrainSide(
 
   const colGrass = new THREE.Color(theme.grass);
   const colGrassWarm = new THREE.Color(theme.grassWarm);
+  const colGrassDry = new THREE.Color(theme.grassDry || 0xb69c5d);
   const colSoil = new THREE.Color(theme.soil);
   const colRock = new THREE.Color(theme.rock);
 
   const positions = [];
   const colors = [];
+  const triAb = new THREE.Vector3();
+  const triAc = new THREE.Vector3();
+  const triNormal = new THREE.Vector3();
+  const tmpCol = new THREE.Color();
 
-  const pickColor = (p, cIndex, s) => {
-    if (cIndex === 0) return colSoil;
-    const n = terrainNoise(p.x * 1.4, p.z * 1.4);
-    const isSteepCut = getDownhillAlignment(s, sideSign) < -0.2 && Math.abs(s.curvature) > 0.013;
-    if ((cIndex >= 2 && n > 0.92) || (isSteepCut && cIndex >= 1 && n > 0.38)) return colRock;
-    if (cIndex === 1 && n < 0.2) return colSoil;
-    return n > 0 ? colGrassWarm : colGrass;
+  const pickTriColor = (a, b, c, cIndex, s) => {
+    triAb.subVectors(b, a);
+    triAc.subVectors(c, a);
+    triNormal.crossVectors(triAb, triAc).normalize();
+    const ny = Math.abs(triNormal.y);
+
+    const cx = (a.x + b.x + c.x) / 3;
+    const cz = (a.z + b.z + c.z) / 3;
+    const nLow = THREE.MathUtils.clamp((terrainNoise(cx * 0.42, cz * 0.42) + 3.2) / 6.4, 0, 1);
+    const nMicro = terrainNoise(cx * 1.65, cz * 1.65);
+
+    if (cIndex === 0) {
+      tmpCol.copy(colSoil).lerp(colGrassWarm, 0.24 + nLow * 0.18);
+    } else if (
+      ny < 0.78 ||
+      (ny < 0.85 && getDownhillAlignment(s, sideSign) < -0.25 && cIndex >= 1 && nMicro > 0.6)
+    ) {
+      tmpCol.copy(colRock).lerp(colSoil, 0.18 + nLow * 0.16);
+    } else {
+      if (nLow < 0.52) {
+        tmpCol.copy(colGrass).lerp(colGrassWarm, nLow / 0.52);
+      } else {
+        tmpCol.copy(colGrassWarm).lerp(colGrassDry, ((nLow - 0.52) / 0.48) * 0.72);
+      }
+      if (cIndex === 1) {
+        tmpCol.lerp(colSoil, 0.22);
+      }
+    }
+
+    const mod = 1 + Math.max(-1, Math.min(1, nMicro * 0.35)) * 0.035;
+    tmpCol.multiplyScalar(mod);
+    return tmpCol;
   };
 
   const pushTri = (a, b, c, col) => {
@@ -451,15 +530,12 @@ function buildTerrainSide(
       const p01 = gridPoints[r][c + 1];
       const p11 = gridPoints[r + 1][c + 1];
 
-      const colA = pickColor(p00, c, chunkSamples[r]);
-      const colB = pickColor(p11, c + 1, chunkSamples[r + 1]);
-
       if (sideSign > 0) {
-        pushTri(p00, p01, p10, colA);
-        pushTri(p01, p11, p10, colB);
+        pushTri(p00, p01, p10, pickTriColor(p00, p01, p10, c, chunkSamples[r]));
+        pushTri(p01, p11, p10, pickTriColor(p01, p11, p10, c, chunkSamples[r + 1]));
       } else {
-        pushTri(p00, p10, p01, colA);
-        pushTri(p01, p10, p11, colB);
+        pushTri(p00, p10, p01, pickTriColor(p00, p10, p01, c, chunkSamples[r]));
+        pushTri(p01, p10, p11, pickTriColor(p01, p10, p11, c, chunkSamples[r + 1]));
       }
     }
   }
@@ -524,10 +600,37 @@ function buildValleyFloor(samples, clearanceRadius, theme, spatialIndex) {
 
   const colGrass = new THREE.Color(theme.grass);
   const colWarm = new THREE.Color(theme.grassWarm);
+  const colDry = new THREE.Color(theme.grassDry || 0xb69c5d);
   const colRock = new THREE.Color(theme.rock);
 
   const positions = [];
   const colors = [];
+  const triAb = new THREE.Vector3();
+  const triAc = new THREE.Vector3();
+  const triNormal = new THREE.Vector3();
+  const tmpCol = new THREE.Color();
+
+  const pickValleyColor = (a, b, c) => {
+    triAb.subVectors(b, a);
+    triAc.subVectors(c, a);
+    triNormal.crossVectors(triAb, triAc).normalize();
+    const ny = Math.abs(triNormal.y);
+
+    const cx = (a.x + b.x + c.x) / 3;
+    const cz = (a.z + b.z + c.z) / 3;
+    const nLow = THREE.MathUtils.clamp((terrainNoise(cx * 0.35, cz * 0.35) + 3.2) / 6.4, 0, 1);
+    const nMicro = terrainNoise(cx * 1.1, cz * 1.1);
+
+    if (ny < 0.78) {
+      tmpCol.copy(colRock).lerp(colWarm, 0.25);
+    } else if (nLow < 0.55) {
+      tmpCol.copy(colGrass).lerp(colWarm, nLow / 0.55);
+    } else {
+      tmpCol.copy(colWarm).lerp(colDry, ((nLow - 0.55) / 0.45) * 0.75);
+    }
+    tmpCol.multiplyScalar(1 + Math.max(-1, Math.min(1, nMicro * 0.3)) * 0.035);
+    return tmpCol;
+  };
 
   const pushTri = (a, b, c, col) => {
     positions.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
@@ -541,11 +644,8 @@ function buildValleyFloor(samples, clearanceRadius, theme, spatialIndex) {
       const p01 = grid[iz + 1][ix];
       const p11 = grid[iz + 1][ix + 1];
 
-      const n = terrainNoise(p00.x * 0.8, p00.z * 0.8);
-      const col = n > 1.3 ? colRock : n > 0 ? colWarm : colGrass;
-
-      pushTri(p00, p10, p01, col);
-      pushTri(p10, p11, p01, col);
+      pushTri(p00, p10, p01, pickValleyColor(p00, p10, p01));
+      pushTri(p10, p11, p01, pickValleyColor(p10, p11, p01));
     }
   }
 
@@ -625,6 +725,53 @@ function buildGuardrailsIntoChunks(samples, edgeOffset, theme, chunks, chunkSamp
     chunk.userData.endDist = Math.max(chunk.userData.endDist, samples[span.end].distance);
   }
 
+function createChevronTexture(turnLeft, isHairpin) {
+  const w = isHairpin ? 320 : 256;
+  const h = 192;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = isHairpin ? '#ffd100' : '#0f5cb3';
+  ctx.fillRect(0, 0, w, h);
+
+  // Outer DGT sign frame
+  ctx.strokeStyle = isHairpin ? '#141820' : '#f7f9fc';
+  ctx.lineWidth = isHairpin ? 10 : 12;
+  ctx.strokeRect(5, 5, w - 10, h - 10);
+
+  // Draw crisp directional chevron ribbons (2 for blue, 3 for hairpin yellow)
+  ctx.fillStyle = isHairpin ? '#141820' : '#f7f9fc';
+  const count = isHairpin ? 3 : 2;
+  const spacing = isHairpin ? 86 : 96;
+  const startX = turnLeft ? 34 : w - 34;
+  const armDx = isHairpin ? 46 : 52;
+  const armThick = isHairpin ? 34 : 38;
+  const topY = 24;
+  const botY = h - 24;
+  const midY = h * 0.5;
+  const dir = turnLeft ? 1 : -1;
+
+  for (let i = 0; i < count; i++) {
+    const tipX = startX + dir * i * spacing;
+    ctx.beginPath();
+    ctx.moveTo(tipX, midY);
+    ctx.lineTo(tipX + dir * armDx, topY);
+    ctx.lineTo(tipX + dir * (armDx + armThick), topY);
+    ctx.lineTo(tipX + dir * armThick, midY);
+    ctx.lineTo(tipX + dir * (armDx + armThick), botY);
+    ctx.lineTo(tipX + dir * armDx, botY);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
   const railMat = new THREE.MeshStandardMaterial({
     color: theme.guardrail,
     flatShading: true,
@@ -639,13 +786,25 @@ function buildGuardrailsIntoChunks(samples, edgeOffset, theme, chunks, chunkSamp
     roughness: 0.65,
     metalness: 0.35
   });
-  const panelGeom = new THREE.BoxGeometry(0.55, 0.42, 0.08);
-  const panelMat = new THREE.MeshStandardMaterial({
-    color: 0xe6392e,
-    emissive: 0x3b0b07,
-    flatShading: true,
-    roughness: 0.4
-  });
+  const bluePanelGeom = new THREE.BoxGeometry(0.64, 0.48, 0.06);
+  const yellowPanelGeom = new THREE.BoxGeometry(0.95, 0.58, 0.07);
+
+  const makeChevronMat = (turnLeft, isHairpin) => {
+    const tex = createChevronTexture(turnLeft, isHairpin);
+    return new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: tex,
+      emissive: 0xffffff,
+      emissiveMap: tex,
+      emissiveIntensity: isHairpin ? 0.14 : 0.1,
+      roughness: 0.36,
+      metalness: 0.08
+    });
+  };
+  const blueLeftMat = makeChevronMat(true, false);
+  const blueRightMat = makeChevronMat(false, false);
+  const yellowLeftMat = makeChevronMat(true, true);
+  const yellowRightMat = makeChevronMat(false, true);
 
   const dummy = new THREE.Object3D();
 
@@ -657,7 +816,10 @@ function buildGuardrailsIntoChunks(samples, edgeOffset, theme, chunks, chunkSamp
     const railPositions = [];
     const railIndices = [];
     const postMatrices = [];
-    const chevronMatrices = [];
+    const blueLeftMatrices = [];
+    const blueRightMatrices = [];
+    const yellowLeftMatrices = [];
+    const yellowRightMatrices = [];
     let vertexCursor = 0;
 
     for (const span of chunkSpans) {
@@ -705,13 +867,23 @@ function buildGuardrailsIntoChunks(samples, edgeOffset, theme, chunks, chunkSamp
           postMatrices.push(dummy.matrix.clone());
         }
 
-        if (Math.abs(s.curvature) > 0.02 && (i - span.start) % 4 === 0) {
-          dummy.position.copy(base).addScaledVector(s.up, 1.12).addScaledVector(inward, 0.04);
+        const absCurv = Math.abs(s.curvature);
+        if (absCurv > 0.013 && (i - span.start) % 3 === 0) {
+          const isHairpin = absCurv > 0.026;
+          dummy.position.copy(base).addScaledVector(s.up, isHairpin ? 1.05 : 0.98).addScaledVector(inward, 0.05);
           const yaw = Math.atan2(-s.tangent.x, -s.tangent.z);
           dummy.rotation.set(0, yaw, 0);
           dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
-          chevronMatrices.push(dummy.matrix.clone());
+          const m = dummy.matrix.clone();
+          const turnLeft = s.curvature > 0;
+          if (isHairpin) {
+            if (turnLeft) yellowLeftMatrices.push(m);
+            else yellowRightMatrices.push(m);
+          } else {
+            if (turnLeft) blueLeftMatrices.push(m);
+            else blueRightMatrices.push(m);
+          }
         }
       }
 
@@ -740,12 +912,17 @@ function buildGuardrailsIntoChunks(samples, edgeOffset, theme, chunks, chunkSamp
       chunk.userData.shadowCasters.push(posts);
     }
 
-    if (chevronMatrices.length > 0) {
-      const chevrons = new THREE.InstancedMesh(panelGeom, panelMat, chevronMatrices.length);
-      chevronMatrices.forEach((m, idx) => chevrons.setMatrixAt(idx, m));
-      chevrons.castShadow = false;
-      chunk.add(chevrons);
-    }
+    const addChevronGroup = (matrices, geom, mat) => {
+      if (matrices.length === 0) return;
+      const inst = new THREE.InstancedMesh(geom, mat, matrices.length);
+      matrices.forEach((m, idx) => inst.setMatrixAt(idx, m));
+      inst.castShadow = false;
+      chunk.add(inst);
+    };
+    addChevronGroup(blueLeftMatrices, bluePanelGeom, blueLeftMat);
+    addChevronGroup(blueRightMatrices, bluePanelGeom, blueRightMat);
+    addChevronGroup(yellowLeftMatrices, yellowPanelGeom, yellowLeftMat);
+    addChevronGroup(yellowRightMatrices, yellowPanelGeom, yellowRightMat);
   }
 }
 
@@ -886,8 +1063,8 @@ function buildCollserolaForest(
   let treeCount = 0;
   let rockCount = 0;
 
-  const stride = Math.max(1, Math.round(samples.length / 600));
-  const maxTrees = Math.max(300, Math.min(1250, Math.round(totalLength * 0.19)));
+  const stride = Math.max(1, Math.round(samples.length / 720));
+  const maxTrees = Math.max(360, Math.min(1550, Math.round(totalLength * 0.25)));
   const maxRocks = Math.max(90, Math.min(350, Math.round(totalLength * 0.055)));
 
   for (let i = 4; i < samples.length - 4; i += stride) {
@@ -933,35 +1110,37 @@ function buildCollserolaForest(
 
       const dShoulder = Math.max(0, nearest.dist - clearanceRadius);
       let bandDrop;
-      if (dShoulder <= 2.8) bandDrop = THREE.MathUtils.lerp(-0.05, -0.45, dShoulder / 2.8);
-      else if (dShoulder <= 7.0) bandDrop = THREE.MathUtils.lerp(-0.45, 0.35, (dShoulder - 2.8) / 4.2);
-      else if (dShoulder <= 12.0) bandDrop = THREE.MathUtils.lerp(0.35, -1.4, (dShoulder - 7.0) / 5.0);
-      else if (dShoulder <= 18.0) bandDrop = THREE.MathUtils.lerp(-1.4, -6.2, (dShoulder - 12.0) / 6.0);
-      else bandDrop = -6.8 + Math.min(2.0, (dShoulder - 18.0) * 0.06);
+      if (dShoulder <= 1.8) bandDrop = THREE.MathUtils.lerp(-0.04, -0.18, dShoulder / 1.8);
+      else if (dShoulder <= 4.8) bandDrop = THREE.MathUtils.lerp(-0.18, -0.22, (dShoulder - 1.8) / 3.0);
+      else if (dShoulder <= 9.0) bandDrop = THREE.MathUtils.lerp(-0.22, 0.15, (dShoulder - 4.8) / 4.2);
+      else if (dShoulder <= 14.5) bandDrop = THREE.MathUtils.lerp(0.15, -1.1, (dShoulder - 9.0) / 5.5);
+      else if (dShoulder <= 21.0) bandDrop = THREE.MathUtils.lerp(-1.1, -3.8, (dShoulder - 14.5) / 6.5);
+      else if (dShoulder <= 29.0) bandDrop = THREE.MathUtils.lerp(-3.8, -7.8, (dShoulder - 21.0) / 8.0);
+      else bandDrop = -7.8 - Math.min(3.0, (dShoulder - 29.0) * 0.08);
 
       const downhillAlign = getDownhillAlignment(ns, actualSide);
       const isUphill = downhillAlign < -0.15;
       const slopeBias =
-        dShoulder <= 18.0
+        dShoulder <= 29.0
           ? isUphill
-            ? Math.min(3.2, dShoulder * 0.13)
+            ? Math.min(5.0, dShoulder * 0.155)
             : -dShoulder * (0.08 + Math.max(0, downhillAlign) * 0.12)
-          : -1.8;
+          : -2.2;
 
-      const y = ns.point.y + bandDrop + slopeBias + terrainNoise(x, z) * 0.72;
+      const y = ns.point.y + bandDrop + slopeBias + terrainNoise(x, z) * 0.56;
 
-      if (rand() < 0.78 && treeCount < maxTrees) {
+      if (rand() < 0.80 && treeCount < maxTrees) {
         const entry = {
           x,
           y,
           z,
-          scale: 0.8 + rand() * 0.72,
+          scale: 0.72 + rand() * 0.62,
           rotY: rand() * Math.PI * 2,
           tone: rand(),
           variant: rand() > 0.5 ? 1 : 0
         };
         const rType = rand();
-        if (rType < 0.54) pinePlacementsByChunk[chunkIdx].push(entry);
+        if (rType < 0.56) pinePlacementsByChunk[chunkIdx].push(entry);
         else if (rType < 0.88) oakPlacementsByChunk[chunkIdx].push(entry);
         else cypressPlacementsByChunk[chunkIdx].push(entry);
         treeCount++;
@@ -981,25 +1160,25 @@ function buildCollserolaForest(
     }
   }
 
-  // Geometrías compartidas
-  const trunkGeom = new THREE.CylinderGeometry(0.18, 0.3, 2.6, 5, 1, true);
-  trunkGeom.translate(0, 1.0, 0);
+  // Geometrías compartidas (Pinos parasol mediterráneos con copa ancha y plana)
+  const trunkGeom = new THREE.CylinderGeometry(0.16, 0.30, 3.1, 6, 1, true);
+  trunkGeom.translate(0, 1.35, 0);
   const trunkMat = new THREE.MeshLambertMaterial({ color: theme.trunk, flatShading: true });
 
-  const pineLowerGeom = new THREE.ConeGeometry(1.75, 2.1, 5);
-  pineLowerGeom.translate(0, 2.8, 0);
-  const pineTopGeom = new THREE.IcosahedronGeometry(1.45, 0);
-  pineTopGeom.scale(1.25, 0.52, 1.25);
-  pineTopGeom.translate(0, 3.85, 0);
+  const pineLowerGeom = new THREE.CylinderGeometry(2.15, 0.55, 1.0, 7);
+  pineLowerGeom.translate(0, 3.05, 0);
+  const pineTopGeom = new THREE.IcosahedronGeometry(1.85, 0);
+  pineTopGeom.scale(1.36, 0.42, 1.36);
+  pineTopGeom.translate(0, 3.72, 0);
 
-  const oakTrunkGeom = new THREE.CylinderGeometry(0.24, 0.36, 1.9, 5, 1, true);
+  const oakTrunkGeom = new THREE.CylinderGeometry(0.22, 0.34, 1.85, 5, 1, true);
   oakTrunkGeom.translate(0, 0.75, 0);
-  const oakCrownGeom = new THREE.DodecahedronGeometry(1.65, 0);
-  oakCrownGeom.scale(1.22, 0.88, 1.18);
-  oakCrownGeom.translate(0, 2.35, 0);
+  const oakCrownGeom = new THREE.DodecahedronGeometry(1.55, 0);
+  oakCrownGeom.scale(1.22, 0.85, 1.18);
+  oakCrownGeom.translate(0, 2.25, 0);
 
-  const cypressGeom = new THREE.ConeGeometry(0.95, 5.8, 6);
-  cypressGeom.translate(0, 3.2, 0);
+  const cypressGeom = new THREE.ConeGeometry(0.88, 5.1, 6);
+  cypressGeom.translate(0, 2.8, 0);
 
   const grassGeom = new THREE.ConeGeometry(0.45, 0.72, 4);
   grassGeom.translate(0, 0.36, 0);
@@ -1013,7 +1192,7 @@ function buildCollserolaForest(
   const colPineWarm = new THREE.Color(theme.pineWarm || 0x6ca340);
   const colOakDark = new THREE.Color(theme.holmOakDark || 0x264a22);
   const colOakLight = new THREE.Color(theme.holmOakLight || 0x457c35);
-  const colCypress = new THREE.Color(0x234728);
+  const colCypress = new THREE.Color(0x2f5a35);
   const colGrassA = new THREE.Color(theme.grass);
   const colGrassB = new THREE.Color(theme.grassWarm);
 
@@ -1274,6 +1453,84 @@ export function buildTrack(trackData) {
   const knockableProps = [];
   const nightLights = [];
 
+  const createBrakeSkidTexture = () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, 128, 256);
+
+    const rand = mulberry32(417);
+    const tracks = [
+      { x: 18, w: 11, a: 0.48 },
+      { x: 40, w: 10, a: 0.42 },
+      { x: 76, w: 12, a: 0.52 },
+      { x: 98, w: 10, a: 0.44 }
+    ];
+    for (const tr of tracks) {
+      const grad = ctx.createLinearGradient(tr.x - 4, 0, tr.x + tr.w + 4, 0);
+      grad.addColorStop(0, 'rgba(10, 12, 16, 0)');
+      grad.addColorStop(0.25, `rgba(10, 12, 16, ${tr.a})`);
+      grad.addColorStop(0.75, `rgba(10, 12, 16, ${tr.a})`);
+      grad.addColorStop(1, 'rgba(10, 12, 16, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(tr.x - 4, 0, tr.w + 8, 256);
+    }
+
+    // Subtle longitudinal streaks & grain inside braking tracks
+    for (let i = 0; i < 420; i++) {
+      const sx = 12 + rand() * 104;
+      const sy = rand() * 240;
+      ctx.fillStyle = `rgba(6, 8, 11, ${0.08 + rand() * 0.16})`;
+      ctx.fillRect(sx, sy, 1.5, 6 + rand() * 14);
+    }
+
+    // Smooth longitudinal feather at start & end of each braking zone
+    ctx.globalCompositeOperation = 'destination-in';
+    const fade = ctx.createLinearGradient(0, 0, 0, 256);
+    fade.addColorStop(0, 'rgba(0,0,0,0)');
+    fade.addColorStop(0.26, 'rgba(0,0,0,1)');
+    fade.addColorStop(0.78, 'rgba(0,0,0,1)');
+    fade.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = fade;
+    ctx.fillRect(0, 0, 128, 256);
+    ctx.globalCompositeOperation = 'source-over';
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    return tex;
+  };
+
+  const buildBrakeSkidRibbon = (zoneSamples, leftOffset, rightOffset, heightOffset) => {
+    const positions = [];
+    const indices = [];
+    const uvs = [];
+    const denom = Math.max(1, zoneSamples.length - 1);
+    for (let i = 0; i < zoneSamples.length; i++) {
+      const s = zoneSamples[i];
+      const pL = s.point.clone().addScaledVector(s.right, leftOffset).addScaledVector(s.up, heightOffset);
+      const pR = s.point.clone().addScaledVector(s.right, rightOffset).addScaledVector(s.up, heightOffset);
+      positions.push(pL.x, pL.y, pL.z, pR.x, pR.y, pR.z);
+      const v = i / denom;
+      uvs.push(0, v, 1, v);
+      if (i < zoneSamples.length - 1) {
+        const a = i * 2;
+        indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      }
+    }
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geom.setIndex(indices);
+    geom.computeVertexNormals();
+    return geom;
+  };
+
+  const kerbW = 0.75;
+  const vergeW = 0.95;
+  const outerShoulderW = Math.max(shoulderW, kerbW + vergeW);
+
   const asphaltTex = createAsphaltTexture();
   const asphaltMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -1281,9 +1538,22 @@ export function buildTrack(trackData) {
     roughness: 0.88,
     metalness: 0.08
   });
+  const brakeSkidMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    map: createBrakeSkidTexture(),
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1
+  });
   const markingMat = new THREE.MeshLambertMaterial({
     color: theme.marking,
-    flatShading: true
+    flatShading: true,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2
   });
   const shoulderMat = new THREE.MeshLambertMaterial({
     vertexColors: true,
@@ -1294,9 +1564,10 @@ export function buildTrack(trackData) {
     flatShading: true
   });
 
-  const colRed = new THREE.Color(theme.curbRed);
-  const colWhite = new THREE.Color(theme.curbWhite);
-  const colShoulder = new THREE.Color(theme.shoulder);
+  const colRed = new THREE.Color(0xe23228);
+  const colWhite = new THREE.Color(0xf9f6ee);
+  const colGutter = new THREE.Color(0x8f8b82);
+  const colShoulder = new THREE.Color(theme.shoulder || 0xa86c40);
 
   const chunks = [];
   for (let startIdx = 0; startIdx < samples.length - 1; startIdx += CHUNK_SAMPLES) {
@@ -1319,64 +1590,86 @@ export function buildTrack(trackData) {
     chunkGroup.add(asphaltMesh);
 
     const leftEdge = new THREE.Mesh(
-      buildRibbonGeometry(chunkSamples, -halfW + 0.22, -halfW + 0.42, 0.042),
+      buildRibbonGeometry(chunkSamples, -halfW + 0.14, -halfW + 0.40, 0.042),
       markingMat
     );
     const rightEdge = new THREE.Mesh(
-      buildRibbonGeometry(chunkSamples, halfW - 0.42, halfW - 0.22, 0.042),
+      buildRibbonGeometry(chunkSamples, halfW - 0.40, halfW - 0.14, 0.042),
       markingMat
     );
     leftEdge.receiveShadow = true;
     rightEdge.receiveShadow = true;
     chunkGroup.add(leftEdge, rightEdge);
 
-    const centerLineGeom = buildCenterLineGeometry(chunkSamples, 0.12, 0.042, startIdx);
+    const centerLineGeom = buildCenterLineGeometry(chunkSamples, 0.14, 0.042, startIdx);
     if (centerLineGeom) {
       const centerLine = new THREE.Mesh(centerLineGeom, markingMat);
       centerLine.receiveShadow = true;
       chunkGroup.add(centerLine);
     }
 
-    const leftShoulder = new THREE.Mesh(
+    const leftKerb = new THREE.Mesh(
       buildColoredSegmentStrip(
         chunkSamples,
-        -halfW - shoulderW,
+        -halfW - kerbW,
         -halfW,
-        0.015,
+        0.022,
         (s, idx) =>
-          Math.abs(s.curvature) > 0.013
+          Math.abs(s.curvature) > 0.011
             ? (startIdx + idx) % 2 === 0
               ? colRed
               : colWhite
-            : colShoulder
+            : colGutter
       ),
       shoulderMat
     );
-    const rightShoulder = new THREE.Mesh(
+    const rightKerb = new THREE.Mesh(
       buildColoredSegmentStrip(
         chunkSamples,
         halfW,
-        halfW + shoulderW,
-        0.015,
+        halfW + kerbW,
+        0.022,
         (s, idx) =>
-          Math.abs(s.curvature) > 0.013
+          Math.abs(s.curvature) > 0.011
             ? (startIdx + idx) % 2 === 0
               ? colRed
               : colWhite
-            : colShoulder
+            : colGutter
       ),
       shoulderMat
     );
-    leftShoulder.receiveShadow = true;
-    rightShoulder.receiveShadow = true;
-    chunkGroup.add(leftShoulder, rightShoulder);
+    const leftVerge = new THREE.Mesh(
+      buildColoredSegmentStrip(
+        chunkSamples,
+        -halfW - outerShoulderW,
+        -halfW - kerbW,
+        0.012,
+        () => colShoulder
+      ),
+      shoulderMat
+    );
+    const rightVerge = new THREE.Mesh(
+      buildColoredSegmentStrip(
+        chunkSamples,
+        halfW + kerbW,
+        halfW + outerShoulderW,
+        0.012,
+        () => colShoulder
+      ),
+      shoulderMat
+    );
+    leftKerb.receiveShadow = true;
+    rightKerb.receiveShadow = true;
+    leftVerge.receiveShadow = true;
+    rightVerge.receiveShadow = true;
+    chunkGroup.add(leftKerb, rightKerb, leftVerge, rightVerge);
 
     const leftTerrain = new THREE.Mesh(
-      buildTerrainSide(chunkSamples, -1, halfW + shoulderW, theme, spatialIndex, zones),
+      buildTerrainSide(chunkSamples, -1, halfW + outerShoulderW, theme, spatialIndex, zones),
       terrainMat
     );
     const rightTerrain = new THREE.Mesh(
-      buildTerrainSide(chunkSamples, 1, halfW + shoulderW, theme, spatialIndex, zones),
+      buildTerrainSide(chunkSamples, 1, halfW + outerShoulderW, theme, spatialIndex, zones),
       terrainMat
     );
     leftTerrain.receiveShadow = true;
@@ -1387,17 +1680,51 @@ export function buildTrack(trackData) {
     group.add(chunkGroup);
   }
 
-  const valleyFloor = buildValleyFloor(samples, halfW + shoulderW, theme, spatialIndex);
+  // Marcas de frenada oscuras 12–48 m antes de curvas cerradas (|curvature| > 0.023)
+  for (let i = 0; i < samples.length; i++) {
+    if (Math.abs(samples[i].curvature) > 0.023) {
+      const targetDist = samples[i].distance;
+      const turnDir = Math.sign(samples[i].curvature);
+      let bStart = i;
+      while (bStart > 0 && targetDist - samples[bStart].distance < 48) bStart--;
+      let bEnd = i;
+      while (bEnd > bStart && targetDist - samples[bEnd].distance < 12) bEnd--;
+
+      if (bEnd - bStart >= 3) {
+        const zoneSamples = samples.slice(bStart, bEnd + 1);
+        const lOff = turnDir > 0 ? 0.9 : -1.8;
+        const rOff = turnDir > 0 ? 5.1 : 3.2;
+        const skidMesh = new THREE.Mesh(
+          buildBrakeSkidRibbon(zoneSamples, lOff, rOff, 0.032),
+          brakeSkidMat
+        );
+        const targetChunk = Math.min(chunks.length - 1, Math.floor(bEnd / CHUNK_SAMPLES));
+        chunks[targetChunk].add(skidMesh);
+        chunks[targetChunk].userData.startDist = Math.min(
+          chunks[targetChunk].userData.startDist,
+          samples[bStart].distance
+        );
+        chunks[targetChunk].userData.endDist = Math.max(
+          chunks[targetChunk].userData.endDist,
+          samples[bEnd].distance
+        );
+      }
+
+      while (i < samples.length && Math.abs(samples[i].curvature) > 0.017) i++;
+    }
+  }
+
+  const valleyFloor = buildValleyFloor(samples, halfW + outerShoulderW, theme, spatialIndex);
   group.add(valleyFloor);
 
   // Quitamiedos en curvas exteriores y muros de piedra en cortes de montaña reales
-  buildGuardrailsIntoChunks(samples, halfW + shoulderW + 0.25, theme, chunks, CHUNK_SAMPLES, zones);
-  buildRetainingWallsIntoChunks(samples, halfW + shoulderW + 0.35, theme, chunks, CHUNK_SAMPLES, zones);
+  buildGuardrailsIntoChunks(samples, halfW + outerShoulderW + 0.18, theme, chunks, CHUNK_SAMPLES, zones);
+  buildRetainingWallsIntoChunks(samples, halfW + outerShoulderW + 0.28, theme, chunks, CHUNK_SAMPLES, zones);
 
   // Bosque de Collserola + hierba Poly Speed
   buildCollserolaForest(
     samples,
-    halfW + shoulderW,
+    halfW + outerShoulderW,
     theme,
     spatialIndex,
     totalLength,
@@ -1545,10 +1872,10 @@ export function buildTrack(trackData) {
     if (bucket === lastVisBucket) return;
     lastVisBucket = bucket;
 
-    const minVisible = carDistance - 260;
-    const maxVisible = carDistance + 820;
+    const minVisible = carDistance - 320;
+    const maxVisible = carDistance + 1150;
     const minShadow = carDistance - 65;
-    const maxShadow = carDistance + 75;
+    const maxShadow = carDistance + 85;
 
     for (let i = 0; i < chunks.length; i++) {
       const chunk = chunks[i];

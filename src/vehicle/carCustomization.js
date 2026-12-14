@@ -1,18 +1,18 @@
 import { CAR_CATALOG, getCarSpecById } from './carCatalog.js';
 
-const STORAGE_KEY = 'racingspain_garage_custom_v1';
+const STORAGE_KEY = 'racingspain_garage_custom_v2_90s';
 
 export const PAINT_SWATCHES = [
-  { id: 'taxi_yellow', name: 'Taxi BCN', hex: '#ffd100' },
-  { id: 'estela_blue', name: 'Azul Estela', hex: '#1688ff' },
-  { id: 'paella_red', name: 'Rojo Paella', hex: '#ef233c' },
-  { id: 'emerald', name: 'Verde Signal', hex: '#39d353' },
-  { id: 'corsa_orange', name: 'Naranja Corsa', hex: '#ff6b1a' },
-  { id: 'arctic_white', name: 'Blanco Ártico', hex: '#f4f7fb' },
-  { id: 'miami_cyan', name: 'Cian Nitro', hex: '#00d9ff' },
-  { id: 'ultraviolet', name: 'Violeta Neon', hex: '#9b5cff' },
+  { id: 'kiwi_seat', name: 'Kiwi SEAT', hex: '#d6e619' },
+  { id: 'henna_red', name: 'Rojo Henna', hex: '#dc2626' },
+  { id: 'martini_white', name: 'Blanco Martini', hex: '#f5f6fa' },
+  { id: 'wrc_555_blue', name: 'Azul 555 WRC', hex: '#124ec2' },
+  { id: 'mint_964', name: 'Mint 964 RS', hex: '#2fd084' },
+  { id: 'arancio_sv', name: 'Arancio Diablo', hex: '#ff6a14' },
+  { id: 'ginestra_yellow', name: 'Amarillo Ginestra', hex: '#ffd100' },
+  { id: 'avus_blue', name: 'Azul Avus', hex: '#1d4ed8' },
   { id: 'obsidian', name: 'Carbono Mate', hex: '#1e2430' },
-  { id: 'rose_pink', name: 'Rosa Poly', hex: '#ff3d8b' },
+  { id: 'rubystone', name: 'Rosa Rubystone', hex: '#d9387a' },
 ];
 
 export const RIM_COLOR_SWATCHES = [

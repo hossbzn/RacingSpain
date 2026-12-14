@@ -105,14 +105,41 @@ export function createStudioTurntable() {
     group.add(box);
   }
 
-  // Dedicated studio key & fill lights (only enabled while garage is visible!)
-  const keyLight = new THREE.PointLight(0xffffff, 48, 28, 1.5);
-  keyLight.position.set(3.5, 5.8, 4.2);
+  // Architectural dark-slate Studio Cyclorama Dome (blocks daylight sky from showing behind pillars)
+  const domeGeo = new THREE.SphereGeometry(26, 24, 16);
+  const domePos = domeGeo.attributes.position;
+  const domeColors = new Float32Array(domePos.count * 3);
+  const colDomeTop = new THREE.Color(0x0b1020);
+  const colDomeMid = new THREE.Color(0x131c2e);
+  const colDomeLow = new THREE.Color(0x070a10);
+  const tmpDome = new THREE.Color();
+  for (let i = 0; i < domePos.count; i++) {
+    const yNorm = THREE.MathUtils.clamp((domePos.getY(i) + 10) / 36, 0, 1);
+    if (yNorm < 0.35) tmpDome.copy(colDomeLow).lerp(colDomeMid, yNorm / 0.35);
+    else tmpDome.copy(colDomeMid).lerp(colDomeTop, (yNorm - 0.35) / 0.65);
+    domeColors[i * 3] = tmpDome.r;
+    domeColors[i * 3 + 1] = tmpDome.g;
+    domeColors[i * 3 + 2] = tmpDome.b;
+  }
+  domeGeo.setAttribute('color', new THREE.BufferAttribute(domeColors, 3));
+  const dome = new THREE.Mesh(
+    domeGeo,
+    new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, depthWrite: false, fog: false })
+  );
+  group.add(dome);
+
+  // Dedicated studio key, rim & warm floor bounce lights
+  const keyLight = new THREE.PointLight(0xfffaf0, 38, 30, 1.45);
+  keyLight.position.set(4.2, 5.8, 4.6);
   group.add(keyLight);
 
-  const rimLight = new THREE.PointLight(0x38b6ff, 26, 24, 1.5);
-  rimLight.position.set(-4.5, 3.8, -4.5);
+  const rimLight = new THREE.PointLight(0x38b6ff, 26, 26, 1.45);
+  rimLight.position.set(-4.8, 3.8, -4.6);
   group.add(rimLight);
+
+  const warmAccentLight = new THREE.PointLight(0xffb466, 18, 22, 1.5);
+  warmAccentLight.position.set(4.2, 2.2, -3.8);
+  group.add(warmAccentLight);
 
   return {
     group,
@@ -478,7 +505,7 @@ export class GarageUI {
     const lvl = getLevelInfo(this.state.xp);
 
     const tabs = [
-      { id: 'cars', label: 'Coches (5)' },
+      { id: 'cars', label: `Coches (${CAR_CATALOG.length})` },
       { id: 'upgrades', label: 'Mejoras & Curva' },
       { id: 'wheels', label: 'Ruedas & Camber' },
       { id: 'visuals', label: 'Estética & Neón' },

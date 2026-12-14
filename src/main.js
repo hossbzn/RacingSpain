@@ -1,5 +1,9 @@
 import './styles/main.css';
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 
 import { rabassadaTrack } from './tracks/rabassada.js';
 import { BARCELONA_LANDMARKS } from './tracks/geoBarcelona.js';
@@ -119,9 +123,9 @@ function main() {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
+  renderer.toneMappingExposure = 1.06;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.domElement.className = 'game-canvas';
   root.appendChild(renderer.domElement);
@@ -149,6 +153,33 @@ function main() {
   const audio = new VehicleAudioManager();
 
   const chaseCamera = new ChaseCamera(track, window.innerWidth / Math.max(1, window.innerHeight));
+
+  let composer = null;
+  let bloomPass = null;
+  try {
+    composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, chaseCamera.camera));
+    bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      0.14,
+      0.34,
+      1.14
+    );
+    composer.addPass(bloomPass);
+    composer.addPass(new OutputPass());
+  } catch {
+    composer = null;
+    bloomPass = null;
+  }
+
+  function renderFrame(bloomStrength = 0.20) {
+    if (composer && bloomPass) {
+      bloomPass.strength = bloomStrength;
+      composer.render();
+    } else {
+      renderer.render(scene, chaseCamera.camera);
+    }
+  }
 
   // 4) State
   let selectedCarId =
@@ -449,8 +480,12 @@ function main() {
   );
 
   window.addEventListener('resize', () => {
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    chaseCamera.resize(window.innerWidth / Math.max(1, window.innerHeight));
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    renderer.setSize(w, h);
+    chaseCamera.resize(w / Math.max(1, h));
+    if (composer) composer.setSize(w, h);
+    if (bloomPass) bloomPass.resolution.set(w, h);
   });
 
   // Mount initial car & initialize phase!
@@ -532,6 +567,8 @@ function main() {
       tunedSpec = computeTunedSpec(getCarSpecById(id), selectedCustom);
       mountCarModel();
       carPhysics.setCarSpec(tunedSpec);
+      applyVisibilityForPhase();
+      if (appPhase === 'garage') carModel.root.position.copy(turntable.carAnchor);
       hudUI.setCarInfo(tunedSpec);
       garageUI.updateState({ carId: id, tunedSpec });
     },
@@ -555,7 +592,7 @@ function main() {
       carModel.setShowcaseRotation(0.25, clockElapsed);
       chaseCamera.updateShowcase(turntable.carAnchor, dt, clockElapsed);
       audio.update({}, false);
-      renderer.render(scene, chaseCamera.camera);
+      renderFrame(0.16);
       return;
     }
 
@@ -780,7 +817,7 @@ function main() {
       paceNote,
     });
 
-    renderer.render(scene, chaseCamera.camera);
+    renderFrame(atmosState.bloomStrength);
   }
 
   requestAnimationFrame(tick);
