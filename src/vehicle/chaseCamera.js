@@ -5,7 +5,7 @@ const WORLD_UP = new THREE.Vector3(0, 1, 0);
 export class ChaseCamera {
   constructor(track, aspect = 16 / 9) {
     this.track = track;
-    this.camera = new THREE.PerspectiveCamera(58, aspect, 0.25, 750);
+    this.camera = new THREE.PerspectiveCamera(58, aspect, 0.25, 4200);
 
     this.currentPos = new THREE.Vector3();
     this.currentLookAt = new THREE.Vector3();

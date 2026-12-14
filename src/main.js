@@ -32,7 +32,7 @@ function saveSelectedCarId(carId) {
 }
 
 function createSkyDome(zenithHex, horizonHex) {
-  const geom = new THREE.SphereGeometry(520, 24, 16);
+  const geom = new THREE.SphereGeometry(3600, 24, 16);
   const posAttr = geom.attributes.position;
   const colors = new Float32Array(posAttr.count * 3);
 
@@ -42,7 +42,7 @@ function createSkyDome(zenithHex, horizonHex) {
 
   for (let i = 0; i < posAttr.count; i++) {
     const y = posAttr.getY(i);
-    const t = THREE.MathUtils.clamp((y + 30) / 360, 0, 1);
+    const t = THREE.MathUtils.clamp((y + 300) / 2200, 0, 1);
     tmp.copy(horizon).lerp(zenith, Math.pow(t, 0.72));
     colors[i * 3] = tmp.r;
     colors[i * 3 + 1] = tmp.g;
@@ -63,10 +63,10 @@ function bootstrap() {
   const appRoot = document.getElementById('app');
   const trackData = getTrackById('rabassada');
 
-  // Escena y niebla atmosférica mediterránea
+  // Escena con niebla atmosférica exponencial (FogExp2) para integrar Barcelona y el horizonte sin sobrecarga
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(trackData.theme.fog);
-  scene.fog = new THREE.Fog(trackData.theme.fog, 145, 420);
+  scene.fog = new THREE.FogExp2(trackData.theme.fog, 0.00045);
 
   const skyDome = createSkyDome(trackData.theme.skyZenith, trackData.theme.skyHorizon);
   scene.add(skyDome);
@@ -103,9 +103,19 @@ function bootstrap() {
   scene.add(sunLight);
   scene.add(sunLight.target);
 
-  // Construcción procedural del tramo La Rabassada (BP-1417)
+  // Construcción procedural de la Carretera de l'Arrabassada (BP-1417) y hitos
   const track = buildTrack(trackData);
   scene.add(track.group);
+
+  // Parámetros opcionales de vista rápida (?dist=995&autoplay=1) para probar hitos concretos
+  const params = new URLSearchParams(window.location.search);
+  const rawDist = params.get('dist');
+  const parsedDist = rawDist !== null ? Number(rawDist) : NaN;
+  const initialStartDist =
+    Number.isFinite(parsedDist) && parsedDist >= 5
+      ? THREE.MathUtils.clamp(parsedDist, 5, track.finishDistance - 40)
+      : 5;
+  const autoplay = params.get('autoplay') === '1';
 
   // Estelas negras de neumático sobre el asfalto y audio procedural Web Audio
   const skidmarks = new SkidmarkManager();
@@ -134,12 +144,13 @@ function bootstrap() {
   let elapsedMs = 0;
   let showcaseAngle = 0.35;
   let lastFrameTime = performance.now();
+  const passedSectors = new Set();
 
   const hud = new HudManager(
     appRoot,
     {
       id: trackData.id,
-      name: trackData.name,
+      name: trackData.shortName || trackData.name,
       code: trackData.code,
       finishDistance: track.finishDistance
     },
@@ -163,6 +174,16 @@ function bootstrap() {
     onSelectCar: (carId) => selectCar(carId),
     onStart: () => startFromSelector()
   });
+
+  function resetSectorsForDistance(startDist) {
+    passedSectors.clear();
+    if (!track.sectors) return;
+    for (const sec of track.sectors) {
+      if (sec.distance <= startDist + 1) {
+        passedSectors.add(sec.id);
+      }
+    }
+  }
 
   function syncEnvironmentToCar() {
     carModel.root.position.copy(carPhysics.position);
@@ -223,8 +244,9 @@ function bootstrap() {
     stageState = 'select';
     elapsedMs = 0;
     showcaseAngle = 0.38;
+    passedSectors.clear();
     skidmarks.clear();
-    carPhysics.reset();
+    carPhysics.reset(5);
     carModel.clearParticles();
     carModel.setShowcaseRotation(showcaseAngle);
     syncEnvironmentToCar();
@@ -238,12 +260,13 @@ function bootstrap() {
     carSelector.show();
   }
 
-  function startFromSelector() {
+  function startFromSelector(startDist = 5) {
     driftAudio.unlock();
     stageState = 'ready';
     elapsedMs = 0;
+    resetSectorsForDistance(startDist);
     skidmarks.clear();
-    carPhysics.reset();
+    carPhysics.reset(startDist);
     carModel.clearParticles();
     carModel.visualPivot.rotation.y = 0;
     syncSceneToCar(0);
@@ -259,8 +282,9 @@ function bootstrap() {
     if (stageState === 'select') return;
     stageState = 'ready';
     elapsedMs = 0;
+    resetSectorsForDistance(5);
     skidmarks.clear();
-    carPhysics.reset();
+    carPhysics.reset(5);
     carModel.clearParticles();
     carModel.visualPivot.rotation.y = 0;
     driftAudio.update(carPhysics.getState(), false);
@@ -269,7 +293,11 @@ function bootstrap() {
     hud.reset();
   }
 
-  openGarage();
+  if (autoplay) {
+    startFromSelector(initialStartDist);
+  } else {
+    openGarage();
+  }
 
   function onResize() {
     const width = window.innerWidth;
@@ -288,8 +316,13 @@ function bootstrap() {
   // Exponer telemetría de solo lectura para pruebas automatizadas y depuración
   window.__RACING_SPAIN__ = {
     trackId: track.id,
+    roadWidth: track.roadWidth,
     trackLength: Number(track.totalLength.toFixed(2)),
     finishDistance: Number(track.finishDistance.toFixed(2)),
+    sectors: track.sectors || [],
+    get passedSectors() {
+      return [...passedSectors];
+    },
     get carId() {
       return currentCarSpec.id;
     },
@@ -362,6 +395,16 @@ function bootstrap() {
     carPhysics.update(input, dt, allowDrive);
     const carState = carPhysics.getState();
 
+    // Detectar paso por hitos de sector (Gasolinera Meroil / Mirador de l'Arrabassada)
+    if (stageState === 'running' && track.sectors) {
+      for (const sec of track.sectors) {
+        if (!passedSectors.has(sec.id) && carState.distance >= sec.distance) {
+          passedSectors.add(sec.id);
+          hud.showSectorSplit(sec.label, elapsedMs);
+        }
+      }
+    }
+
     if (stageState === 'running' && carState.distance >= track.finishDistance) {
       stageState = 'finished';
       hud.showFinish(elapsedMs, carState.topSpeedKmh);
@@ -369,7 +412,6 @@ function bootstrap() {
 
     syncSceneToCar(dt);
 
-    // Marcas negras de neumático en el asfalto durante el derrape
     const shouldMark = allowDrive && carState.isDrifting && Math.abs(carState.speed) > 9.5;
     if (shouldMark) {
       carModel.getRearWheelWorldPositions(rearLeftWorld, rearRightWorld);

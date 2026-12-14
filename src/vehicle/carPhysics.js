@@ -74,8 +74,8 @@ export class CarPhysics {
     this.reset();
   }
 
-  reset() {
-    const startSample = this.track.sampleAtDistance(5);
+  reset(startDistance = 5) {
+    const startSample = this.track.sampleAtDistance(startDistance);
     const startAngle = Math.atan2(-startSample.tangent.x, -startSample.tangent.z);
 
     this.position.copy(startSample.point);

@@ -82,6 +82,11 @@ export class HudManager {
         </div>
       </header>
 
+      <div class="sector-banner is-hidden" id="sector-banner" data-ref="sectorBanner" aria-live="polite">
+        <span class="sector-banner__label" data-ref="sectorLabel"></span>
+        <span class="sector-banner__time" data-ref="sectorTime">00:00.00</span>
+      </div>
+
       <div class="start-hint" data-ref="startHint">
         Pulsa <strong>W / ↑</strong> o <strong>GAS</strong> para iniciar · <strong>Espacio</strong> Drift · <strong>Shift</strong> Nitro
       </div>
@@ -196,7 +201,25 @@ export class HudManager {
     this.refs.finishCarName.textContent = `${carSpec.name} (${carSpec.drivetrain})`;
   }
 
+  showSectorSplit(label, elapsedMs) {
+    if (this._sectorTimeout) {
+      clearTimeout(this._sectorTimeout);
+    }
+    this.refs.sectorLabel.textContent = label;
+    this.refs.sectorTime.textContent = formatTimeMs(elapsedMs);
+    this.refs.sectorBanner.classList.remove('is-hidden');
+    this._sectorTimeout = setTimeout(() => {
+      this.refs.sectorBanner.classList.add('is-hidden');
+    }, 3200);
+  }
+
   reset() {
+    if (this._sectorTimeout) {
+      clearTimeout(this._sectorTimeout);
+      this._sectorTimeout = null;
+    }
+    this.refs.sectorBanner.classList.add('is-hidden');
+
     this._cache = {
       speed: '0',
       timer: '00:00.00',

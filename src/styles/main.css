@@ -1000,3 +1000,41 @@ canvas {
     display: none;
   }
 }
+
+/* ---------------- SECTOR SPLIT BANNER ---------------- */
+.sector-banner {
+  position: absolute;
+  top: max(84px, calc(env(safe-area-inset-top) + 74px));
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--bg-glass-strong);
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  border-radius: 999px;
+  padding: 6px 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.38);
+  transition: opacity 0.25s ease, transform 0.25s ease;
+  pointer-events: none;
+}
+
+.sector-banner.is-hidden {
+  opacity: 0;
+  transform: translateX(-50%) translateY(-6px);
+}
+
+.sector-banner__label {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--accent-amber);
+  white-space: nowrap;
+}
+
+.sector-banner__time {
+  font-size: 0.86rem;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-main);
+}

@@ -39,7 +39,7 @@ export class CarSelectorManager {
 
     overlay.innerHTML = `
       <div class="car-selector-panel">
-        <div class="car-selector__eyebrow">RACING SPAIN · BP-1417 LA RABASSADA</div>
+        <div class="car-selector__eyebrow">RACING SPAIN · BP-1417 L'ARRABASSADA</div>
         <h1 class="car-selector__title">Selecciona tu coche</h1>
 
         <div class="car-picker-row">
@@ -89,7 +89,7 @@ export class CarSelectorManager {
         </div>
 
         <button type="button" class="car-start-btn" id="btn-start-race" data-ref="startBtn">
-          CORRER EN LA RABASSADA
+          CORRER EN L'ARRABASSADA
         </button>
 
         <div class="car-selector__hint">
