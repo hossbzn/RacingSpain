@@ -9,6 +9,7 @@ export class ControlsManager {
       left: false,
       right: false,
       gas: false,
+      brake: false,
       driftBrake: false,
       boost: false,
     };
@@ -105,7 +106,7 @@ export class ControlsManager {
     const leftPad = document.createElement('div');
     leftPad.className = 'touch-group';
     const rightPad = document.createElement('div');
-    rightPad.className = 'touch-group';
+    rightPad.className = 'touch-group touch-group-right';
 
     const bindBtn = (cls, label, key) => {
       const btn = document.createElement('button');
@@ -148,7 +149,8 @@ export class ControlsManager {
     leftPad.appendChild(bindBtn('btn-left', '◀', 'left'));
     leftPad.appendChild(bindBtn('btn-right', '▶', 'right'));
 
-    rightPad.appendChild(bindBtn('btn-boost', 'NITRO', 'boost'));
+    rightPad.appendChild(bindBtn('btn-boost', 'TURBO', 'boost'));
+    rightPad.appendChild(bindBtn('btn-brake', 'FRENO', 'brake'));
     rightPad.appendChild(bindBtn('btn-drift-brake', 'DRIFT', 'driftBrake'));
     rightPad.appendChild(bindBtn('btn-gas', 'GAS', 'gas'));
 
@@ -170,10 +172,7 @@ export class ControlsManager {
     }
 
     const up = this.keys.has('KeyW') || this.keys.has('ArrowUp') || this.touchState.gas;
-    const down =
-      this.keys.has('KeyS') ||
-      this.keys.has('ArrowDown') ||
-      (this.touchState.driftBrake && !this.touchState.gas);
+    const down = this.keys.has('KeyS') || this.keys.has('ArrowDown') || this.touchState.brake;
     const left = this.keys.has('KeyA') || this.keys.has('ArrowLeft') || this.touchState.left;
     const right = this.keys.has('KeyD') || this.keys.has('ArrowRight') || this.touchState.right;
     const handbrake = this.keys.has('Space') || this.touchState.driftBrake;

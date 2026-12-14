@@ -178,20 +178,92 @@ export class VehicleAudioManager {
     return this.muted;
   }
 
-  _playShiftPop() {
+  _playShiftPop(strong = false) {
+    if (!this.ctx || this.muted || !this.unlocked) return;
+    const now = this.ctx.currentTime;
+    const count = strong ? 2 : 1;
+    for (let i = 0; i < count; i++) {
+      const t = now + i * 0.065;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(160 - i * 25, t);
+      osc.frequency.exponentialRampToValueAtTime(42, t + 0.08);
+      gain.gain.setValueAtTime(strong ? 0.28 : 0.2, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.095);
+    }
+  }
+
+  playDownshiftBlip() {
     if (!this.ctx || this.muted || !this.unlocked) return;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(145, now);
-    osc.frequency.exponentialRampToValueAtTime(48, now + 0.08);
-    gain.gain.setValueAtTime(0.24, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
-    osc.connect(gain);
-    gain.connect(this.masterGain);
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(110, now);
+    osc.frequency.exponentialRampToValueAtTime(210, now + 0.06);
+    osc.frequency.exponentialRampToValueAtTime(95, now + 0.14);
+    g.gain.setValueAtTime(0.09, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    osc.connect(g);
+    g.connect(this.masterGain);
     osc.start(now);
-    osc.stop(now + 0.095);
+    osc.stop(now + 0.16);
+  }
+
+  playApexChime() {
+    if (!this.ctx || this.muted || !this.unlocked) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(740, now);
+    osc.frequency.exponentialRampToValueAtTime(1100, now + 0.11);
+    g.gain.setValueAtTime(0.08, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.14);
+  }
+
+  playPerfectLaunch() {
+    if (!this.ctx || this.muted || !this.unlocked) return;
+    const now = this.ctx.currentTime;
+    [523.25, 783.99, 1046.5].forEach((freq, idx) => {
+      const t = now + idx * 0.055;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.11, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.17);
+    });
+  }
+
+  playWallImpact(strength = 0.5) {
+    if (!this.ctx || this.muted || !this.unlocked) return;
+    const now = this.ctx.currentTime;
+    const s = clamp(strength, 0.15, 1.0);
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(125 + s * 60, now);
+    osc.frequency.exponentialRampToValueAtTime(34, now + 0.18);
+    g.gain.setValueAtTime(0.16 + s * 0.22, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.21);
   }
 
   _playBovFlutter() {
@@ -222,7 +294,7 @@ export class VehicleAudioManager {
     const baseFreq = 520 + level * 140;
     osc.frequency.setValueAtTime(baseFreq, now);
     osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.25, now + 0.12);
-    g.gain.setValueAtTime(0.08, now);
+    g.gain.setValueAtTime(0.075, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
     osc.connect(g);
     g.connect(this.masterGain);
@@ -301,46 +373,60 @@ export class VehicleAudioManager {
     }
 
     if (state.justShifted === 'up') {
-      this._playShiftPop();
+      this._playShiftPop(false);
+    } else if (state.justShifted === 'down') {
+      this.playDownshiftBlip();
     }
-    if (state.justLiftedTurbo && p.turbo > 0.35) {
-      this._playBovFlutter();
+    if (state.justLiftedTurbo) {
+      if (p.turbo > 0.35) this._playBovFlutter();
+      else this._playShiftPop(true);
+    }
+    if (state.wallImpactStrength > 0.15) {
+      this.playWallImpact(state.wallImpactStrength);
+    }
+    if (state.justHitApex || state.justScandiFlick) {
+      this.playApexChime();
     }
 
-    // Drift cues & tire screech / wet spray
+    // Drift cues & progressive tire slip audio (subtle grip-limit chirp -> full drift squeal)
     if (state.isDrifting && state.driftChargeLevel > this.lastChargeLevel) {
       this.playDriftCue(state.driftChargeLevel);
     }
     this.lastChargeLevel = state.isDrifting ? state.driftChargeLevel : 0;
 
     const absSpeed = Math.abs(state.speed || 0);
-    const slipAmt = Math.abs(state.driftAngle || 0);
+    const peakSlip = Math.max(state.frontSlipRatio || 0, state.rearSlipRatio || 0, Math.abs(state.slipAngle || 0) * 3.5);
     const isRain = Boolean(atmosState?.isRain);
-    const isSkidding = (state.isDrifting || slipAmt > 0.14) && absSpeed > 10;
+    const isSliding = (peakSlip > 0.72 || state.isDrifting) && absSpeed > 9;
 
-    if (isSkidding) {
+    if (isSliding) {
+      const slipNorm = clamp((peakSlip - 0.68) / 0.85, 0, 1);
       if (isRain) {
         this.screechFilter.frequency.setTargetAtTime(2400, now, 0.05);
         this.screechFilter.Q.setTargetAtTime(1.2, now, 0.05);
-        this.screechGain.gain.setTargetAtTime(clamp(slipAmt * 0.28, 0.04, 0.16), now, 0.05);
+        this.screechGain.gain.setTargetAtTime(0.03 + slipNorm * 0.14, now, 0.05);
+      } else if (state.isOffRoad) {
+        // Gravel/dirt hiss
+        this.screechFilter.frequency.setTargetAtTime(820, now, 0.05);
+        this.screechFilter.Q.setTargetAtTime(0.8, now, 0.05);
+        this.screechGain.gain.setTargetAtTime(0.05 + slipNorm * 0.12, now, 0.05);
       } else {
-        this.screechFilter.frequency.setTargetAtTime(1350 + absSpeed * 9, now, 0.04);
-        this.screechFilter.Q.setTargetAtTime(4.2, now, 0.04);
-        this.screechGain.gain.setTargetAtTime(clamp(slipAmt * 0.34, 0.04, 0.18), now, 0.04);
+        this.screechFilter.frequency.setTargetAtTime(1280 + absSpeed * 8 + slipNorm * 220, now, 0.04);
+        this.screechFilter.Q.setTargetAtTime(4.0, now, 0.04);
+        this.screechGain.gain.setTargetAtTime(0.025 + slipNorm * 0.16, now, 0.04);
       }
-    } else if (isRain && absSpeed > 16) {
-      // Wet road tire spray roar even straight
+    } else if (isRain && absSpeed > 15) {
       this.screechFilter.frequency.setTargetAtTime(1950, now, 0.08);
       this.screechFilter.Q.setTargetAtTime(0.9, now, 0.08);
-      this.screechGain.gain.setTargetAtTime(clamp((absSpeed - 16) / 140, 0.01, 0.065), now, 0.08);
+      this.screechGain.gain.setTargetAtTime(clamp((absSpeed - 15) / 140, 0.01, 0.065), now, 0.08);
     } else {
       this.screechGain.gain.setTargetAtTime(0, now, 0.05);
     }
 
-    // Boost flame jet roar
+    // Overboost / Anti-Lag roar
     if (state.isBoosting || state.isDriftBoosting) {
-      this.boostFilter.frequency.setTargetAtTime(state.isBoosting ? 480 : 340, now, 0.04);
-      this.boostGain.gain.setTargetAtTime(state.isBoosting ? 0.16 : 0.09, now, 0.04);
+      this.boostFilter.frequency.setTargetAtTime(state.isBoosting ? 460 : 340, now, 0.04);
+      this.boostGain.gain.setTargetAtTime(state.isBoosting ? 0.14 : 0.08, now, 0.04);
     } else {
       this.boostGain.gain.setTargetAtTime(0, now, 0.06);
     }

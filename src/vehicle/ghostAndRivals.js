@@ -171,6 +171,25 @@ export class GhostManager {
     this.meshGroup.rotateY(da);
   }
 
+  getDeltaAtDistance(playerDist, raceTimeMs) {
+    if (!this.hasGhost() || raceTimeMs <= 100) return null;
+    const samples = this.bestRun.samples;
+    if (playerDist < samples[0].d || playerDist > samples[samples.length - 1].d) return null;
+    let lo = 0;
+    let hi = samples.length - 2;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (samples[mid].d <= playerDist) lo = mid;
+      else hi = mid - 1;
+    }
+    const a = samples[lo];
+    const b = samples[Math.min(samples.length - 1, lo + 1)];
+    const spanD = Math.max(0.1, b.d - a.d);
+    const alpha = THREE.MathUtils.clamp((playerDist - a.d) / spanD, 0, 1);
+    const ghostT = THREE.MathUtils.lerp(a.t, b.t, alpha);
+    return (raceTimeMs - ghostT) / 1000; // negative = player ahead!
+  }
+
   getMapPoint() {
     if (!this.meshGroup.visible) return null;
     return { x: this.meshGroup.position.x, z: this.meshGroup.position.z, d: this.currentDistance };
@@ -193,8 +212,8 @@ const RIVAL_DEFS = [
     paintHex: '#00d9ff',
     laneOffset: -2.2,
     startOffsetDist: 8,
-    paceFactor: 0.94,
-    skill: 0.92,
+    paceFactor: 0.92,
+    skill: 0.94,
   },
   {
     id: 'rival_laia',
@@ -203,8 +222,8 @@ const RIVAL_DEFS = [
     paintHex: '#ff3d8b',
     laneOffset: 2.1,
     startOffsetDist: 16,
-    paceFactor: 1.0,
-    skill: 0.97,
+    paceFactor: 0.97,
+    skill: 0.98,
   },
   {
     id: 'rival_oriol',
@@ -213,14 +232,14 @@ const RIVAL_DEFS = [
     paintHex: '#ff6b1a',
     laneOffset: -1.8,
     startOffsetDist: 24,
-    paceFactor: 1.06,
-    skill: 1.02,
+    paceFactor: 1.01,
+    skill: 1.03,
   },
 ];
 
 /**
- * RivalManager: 3 autonomous AI Poly Speed rivals with curvature-aware speed, subtle rubber-banding,
- * floating gamertag projection & live race standings.
+ * RivalManager: 3 autonomous AI rivals with physical curvature limits, subtle rubber-banding,
+ * slipstream tow detection, floating gamertags & live standings.
  */
 export class RivalManager {
   constructor(track, scene) {
@@ -294,15 +313,21 @@ export class RivalManager {
         forward: r.forward,
         speed: r.speed,
         driftAngle: r.driftAngle,
+        steerAngle: -r.driftAngle * 0.65,
         isBoosting: r.isBoosting,
         isDriftBoosting: false,
         isDrifting: Math.abs(r.driftAngle) > 0.16,
+        rearSlipRatio: Math.abs(r.driftAngle) > 0.16 ? 1.15 : 0.4,
         isOffRoad: false,
       },
       { steer: -r.driftAngle * 1.4, throttle: 1, brake: 0 },
       dt,
       this._lastAtmos
     );
+    // Apply AI drift slip yaw directly on root after updateVisuals
+    if (Math.abs(r.driftAngle) > 0.005) {
+      r.model.root.rotateY(r.driftAngle);
+    }
   }
 
   update(dt, allowDrive, playerState, raceTimeMs, atmosState = null) {
@@ -323,34 +348,53 @@ export class RivalManager {
         r.finishTimeMs = raceTimeMs;
       }
 
-      // Look ahead for curves to brake smoothly around hairpins like Revolt de la Paella
-      const ahead = this.track.sampleAtDistance(Math.min(finishD, r.distance + 45));
-      const curv = Math.abs(ahead.curvature || 0);
-      const curveLimit = curv > 0.016 ? 25.5 : curv > 0.008 ? 35.0 : r.spec.topSpeed;
+      // Realistic physics-based corner speed limit v = sqrt(20.5 * R)
+      const ahead = this.track.sampleAtDistance(Math.min(finishD, r.distance + 52));
+      const curv = Math.max(0.001, Math.abs(ahead.curvature || 0));
+      const approxRadius = 1 / curv;
+      const curveLimit = curv > 0.004 ? Math.sqrt(20.5 * approxRadius) : r.spec.topSpeed;
 
-      // Subtle rubberbanding keeping pack exciting without feeling cheap
+      // Subtle rubberbanding keeping pack exciting without feeling fake
       const gap = (playerState?.distance ?? r.distance) - r.distance;
-      const rubberBoost = gap > 80 ? 1.14 : gap < -120 ? 0.89 : 1.0;
+      const rubberBoost = gap > 85 ? 1.12 : gap < -125 ? 0.90 : 1.0;
 
-      const weatherMult = atmosState?.isRain ? 0.92 : 1.0;
+      const weatherMult = atmosState?.isRain ? 0.90 : 1.0;
       const targetSpeed = Math.min(r.spec.topSpeed * r.def.paceFactor * rubberBoost, curveLimit * r.def.skill) * weatherMult;
       const effTarget = r.finished ? 20 : targetSpeed;
 
-      const accel = effTarget > r.speed ? r.spec.acceleration * 0.72 : 24;
+      const accel = effTarget > r.speed ? r.spec.acceleration * 0.85 : 22;
       r.speed += Math.sign(effTarget - r.speed) * Math.min(Math.abs(effTarget - r.speed), accel * safeDt);
       r.distance = Math.min(this.track.totalLength - 8, r.distance + r.speed * safeDt);
 
-      // Gentle apex hugging + boost flames on straights
+      // Apex hugging + rally slides around hairpins
       const desiredLane = ahead.curvature * 140;
       const targetLat = THREE.MathUtils.clamp(desiredLane + r.def.laneOffset * 0.45, -3.4, 3.4);
       r.lateralOffset += (targetLat - r.lateralOffset) * Math.min(1, safeDt * 1.8);
 
-      const targetDrift = curv > 0.012 && r.speed > 20 ? Math.sign(ahead.curvature) * 0.24 : 0;
+      const targetDrift = curv > 0.012 && r.speed > 19 ? Math.sign(ahead.curvature) * 0.28 : 0;
       r.driftAngle += (targetDrift - r.driftAngle) * Math.min(1, safeDt * 5);
       r.isBoosting = !r.finished && curv < 0.004 && gap > 45;
 
       this._syncTransform(r, safeDt);
     }
+  }
+
+  computeSlipstream(playerState) {
+    if (!this.active || !playerState || playerState.speed < 18) return { strength: 0, targetTag: null };
+    let best = 0;
+    let targetTag = null;
+    for (const r of this.rivals) {
+      const dd = r.distance - playerState.distance;
+      const dLat = Math.abs(r.lateralOffset - playerState.lateralOffset);
+      if (dd >= 4 && dd <= 34 && dLat <= 3.4) {
+        const s = (1 - Math.abs(dd - 16) / 20) * (1 - dLat / 3.8);
+        if (s > best) {
+          best = s;
+          targetTag = r.def.tag;
+        }
+      }
+    }
+    return { strength: THREE.MathUtils.clamp(best, 0, 1), targetTag };
   }
 
   getStandings(playerDistance, playerName = 'TÚ // BCN') {
@@ -378,11 +422,11 @@ export class RivalManager {
     const tags = [];
     for (const r of this.rivals) {
       const distSq = r.position.distanceToSquared(playerPos);
-      if (distSq > 260 * 260) continue; // only show nearby rivals cleanly
+      if (distSq > 260 * 260) continue;
       TMP_POS.copy(r.position);
       TMP_POS.y += 2.05;
       TMP_POS.project(camera);
-      if (TMP_POS.z > 1) continue; // behind camera
+      if (TMP_POS.z > 1) continue;
       const sx = (TMP_POS.x * 0.5 + 0.5) * viewportW;
       const sy = (-TMP_POS.y * 0.5 + 0.5) * viewportH;
       if (sx < -60 || sx > viewportW + 60 || sy < -40 || sy > viewportH + 40) continue;

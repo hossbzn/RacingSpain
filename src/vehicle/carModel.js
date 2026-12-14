@@ -1000,18 +1000,18 @@ export function createCarModel(carSpec, customConfig = null, options = {}) {
     }
   }
 
-  // Twin/Quad Exhaust tips + Poly Speed Glowing Blue Nitro Cone Flames
+  // Twin/Quad Exhaust tips + Snappy Group B Anti-Lag Orange/Cyan Backfire Flames
   const exhaustTipMat = new THREE.MeshStandardMaterial({ color: 0xc2ccd8, metalness: 0.85, roughness: 0.25 });
   const boostFlames = [];
   const boostOuterMat = new THREE.MeshBasicMaterial({
-    color: 0x1ea8ff,
+    color: 0xff6b1a,
     transparent: true,
-    opacity: 0.88,
+    opacity: 0.9,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
   const boostCoreMat = new THREE.MeshBasicMaterial({
-    color: 0xcff8ff,
+    color: 0xffe89e,
     transparent: true,
     opacity: 0.96,
     blending: THREE.AdditiveBlending,
@@ -1027,15 +1027,15 @@ export function createCarModel(carSpec, customConfig = null, options = {}) {
     tip.position.set(ex, ey, ez);
     bodyPivot.add(tip);
 
-    // Cone pointing backward (-Z)
+    // Compact fiery backfire / anti-lag pulse pointing backward (-Z)
     const flameGroup = new THREE.Group();
     flameGroup.position.set(ex, ey, ez - 0.08);
-    const outerGeo = new THREE.ConeGeometry(0.11, 0.95, 10);
+    const outerGeo = new THREE.ConeGeometry(0.09, 0.58, 8);
     outerGeo.rotateX(-Math.PI * 0.5);
-    outerGeo.translate(0, 0, -0.45);
-    const coreGeo = new THREE.ConeGeometry(0.058, 0.58, 8);
+    outerGeo.translate(0, 0, -0.28);
+    const coreGeo = new THREE.ConeGeometry(0.048, 0.34, 8);
     coreGeo.rotateX(-Math.PI * 0.5);
-    coreGeo.translate(0, 0, -0.27);
+    coreGeo.translate(0, 0, -0.17);
     flameGroup.add(new THREE.Mesh(outerGeo, boostOuterMat));
     flameGroup.add(new THREE.Mesh(coreGeo, boostCoreMat));
     flameGroup.visible = false;
@@ -1043,10 +1043,10 @@ export function createCarModel(carSpec, customConfig = null, options = {}) {
     boostFlames.push(flameGroup);
   }
 
-  // Blue nitro spill light on asphalt behind car (player only)
+  // Anti-lag spill light on asphalt behind car (player only)
   let boostSpillLight = null;
   if (!isRival) {
-    boostSpillLight = new THREE.PointLight(0x28b8ff, 0, 11, 2);
+    boostSpillLight = new THREE.PointLight(0xff7b28, 0, 9.5, 2);
     boostSpillLight.position.set(0, 0.35, dims.rearEdgeZ - 0.5);
     bodyPivot.add(boostSpillLight);
   }
@@ -1242,6 +1242,14 @@ export function createCarModel(carSpec, customConfig = null, options = {}) {
     visualPivot.localToWorld(outRight);
   }
 
+  function getFrontWheelWorldPositions(outLeft, outRight) {
+    const rY = 0.04;
+    outLeft.set(dims.trackHalf, rY, dims.wheelbaseHalf);
+    outRight.set(-dims.trackHalf, rY, dims.wheelbaseHalf);
+    visualPivot.localToWorld(outLeft);
+    visualPivot.localToWorld(outRight);
+  }
+
   function setShowcaseRotation(yaw, timeSec = 0) {
     visualPivot.rotation.set(0, yaw, 0);
     bodyPivot.rotation.set(0, 0, 0);
@@ -1270,28 +1278,31 @@ export function createCarModel(carSpec, customConfig = null, options = {}) {
     const speed = state.speed || 0;
     const steer = input?.steer ?? 0;
 
-    // 1) Sync root transform from physics
+    // 1) Sync root transform directly from physical carHeading quaternion (no fake double yaw)
     root.position.copy(state.position);
     root.quaternion.copy(state.quaternion);
+    visualPivot.rotation.set(0, 0, 0);
 
-    // Drift body yaw inside visualPivot (visual slip angle relative to forward velocity)
-    visualPivot.rotation.set(0, state.driftAngle || 0, 0);
+    // 2) Expressive Suspension Pitch & Roll from real G-forces + Curb Bounce
+    const longG = state.longG ?? ((input?.throttle || 0) * 0.7 - (input?.brake || 0) * 1.1);
+    const latG = state.latG ?? 0;
+    const pitchTarget = Math.max(-0.068, Math.min(0.055, longG * 0.042));
+    const rollTarget = Math.max(-0.09, Math.min(0.09, -latG * 0.045));
+    const curbJitter = state.onCurb && Math.abs(speed) > 8 ? (Math.sin(pulseClock * 65) * 0.025) : 0;
 
-    // 2) Body Pitch (squat/dive) & Roll
-    const accelPitch = (input?.throttle || 0) * 0.025 + (state.isBoosting ? 0.022 : 0) - (input?.brake || 0) * 0.035;
-    const rollTarget = -(steer * 0.04 + (state.driftAngle || 0) * 0.08) * Math.min(1, speed / 18);
-    bodyPivot.rotation.x += (-accelPitch - bodyPivot.rotation.x) * Math.min(1, dt * 10);
-    bodyPivot.rotation.z += (rollTarget - bodyPivot.rotation.z) * Math.min(1, dt * 9);
-    bodyPivot.position.y = bodyBaseY;
+    bodyPivot.rotation.x += (-pitchTarget - bodyPivot.rotation.x) * Math.min(1, dt * 11);
+    bodyPivot.rotation.z += (rollTarget - bodyPivot.rotation.z) * Math.min(1, dt * 10);
+    bodyPivot.position.y = bodyBaseY + Math.max(0, curbJitter);
 
-    // 3) Spin wheels + front wheel steer angle
+    // 3) Spin wheels + Turn front wheels directly by real steerAngle (countersteer shows!)
     const spinDelta = (speed * dt) / (dims.wheelRadius * (activeCustom.wheelScale || 1));
-    const frontSteerAngle = -steer * 0.42 + (state.driftAngle || 0) * 0.55;
+    const frontSteerAngle =
+      state.steerAngle !== undefined ? state.steerAngle : -steer * 0.42;
     for (const wk of wheelKeys) {
       const w = wheels[wk.key];
       w.spinPivot.rotation.x += spinDelta;
       if (wk.front) {
-        w.steerPivot.rotation.y += (frontSteerAngle - w.steerPivot.rotation.y) * Math.min(1, dt * 14);
+        w.steerPivot.rotation.y += (frontSteerAngle - w.steerPivot.rotation.y) * Math.min(1, dt * 18);
       }
     }
 
@@ -1310,48 +1321,57 @@ export function createCarModel(carSpec, customConfig = null, options = {}) {
       headSpotLights[i].intensity = hlIntensity * 14;
     }
 
-    // Underglow brighter at night/sunset/rain
     if (activeCustom.underglow) {
       const boostFactor = atmosState?.isNight ? 1.0 : atmosState?.isDusk || atmosState?.isRain ? 0.85 : 0.42;
       underglowMat.opacity = 0.52 * boostFactor;
       if (underglowLight) underglowLight.intensity = 2.9 * boostFactor;
     }
 
-    // 5) Poly Speed Glowing Blue Exhaust Boost Flame Cone
-    const boostOn = Boolean(state.isBoosting || state.isDriftBoosting);
+    // 5) Group B Anti-Lag Backfire Pops & Overboost Exhaust Flames
+    const backfirePop = (state.backfireTimer || 0) > 0;
+    const boostOn = Boolean(state.isBoosting || state.isDriftBoosting || backfirePop);
     for (const fg of boostFlames) {
       fg.visible = boostOn;
       if (boostOn) {
-        const flicker = 0.86 + Math.sin(pulseClock * 58) * 0.18 + Math.random() * 0.16;
-        fg.scale.set(0.95 + Math.random() * 0.15, 0.95 + Math.random() * 0.15, flicker * (state.isBoosting ? 1.25 : 0.88));
+        const flicker = 0.75 + Math.sin(pulseClock * 68) * 0.22 + Math.random() * 0.2;
+        const pulseScale = state.isBoosting ? 1.18 : backfirePop ? 0.92 : 0.78;
+        fg.scale.set(0.85 + Math.random() * 0.15, 0.85 + Math.random() * 0.15, flicker * pulseScale);
       }
     }
     if (boostSpillLight) {
-      boostSpillLight.intensity = boostOn ? 4.5 + Math.sin(pulseClock * 42) * 1.1 : 0;
+      boostSpillLight.intensity = boostOn ? 4.0 + Math.sin(pulseClock * 48) * 1.2 : 0;
     }
 
-    // 6) Tire Smoke / Wet Spray Particles
+    // 6) Tire Smoke / Dirt / Wet Spray / Wall Impact Sparks
     if (!isRival) {
       const rainActive = Boolean(atmosState?.isRain);
+      const isSparks = (state.wallImpactStrength || 0) > 0.15;
+      const rearSliding = (state.rearSlipRatio || 0) > 1.02 || state.isDrifting;
       const shouldEmit =
-        (state.isDrifting && speed > 10) ||
-        (state.isOffRoad && speed > 9) ||
-        (rainActive && speed > 18) ||
-        state.isBoosting;
+        isSparks ||
+        (rearSliding && Math.abs(speed) > 9) ||
+        (state.isOffRoad && Math.abs(speed) > 8) ||
+        (rainActive && Math.abs(speed) > 18);
 
       partMat.color.setHex(
-        state.isOffRoad ? 0x9b8667 : rainActive && !state.isDrifting ? 0xd9ecff : 0xf0f4fa
+        isSparks
+          ? 0xffb732
+          : state.isOffRoad
+          ? 0x9b8667
+          : rainActive && !rearSliding
+          ? 0xd9ecff
+          : 0xf2f5fb
       );
 
       if (shouldEmit) {
-        const emitHz = state.isDrifting ? 56 : rainActive ? 34 : 30;
+        const emitHz = isSparks ? 85 : rearSliding ? 58 : rainActive ? 34 : 32;
         spawnAccum += dt * emitHz;
         while (spawnAccum >= 1) {
           spawnAccum -= 1;
           for (const xSign of [-1, 1]) {
-            TEMP_VEC_A.set(xSign * dims.trackHalf, 0.14, -dims.wheelbaseHalf);
+            TEMP_VEC_A.set(xSign * dims.trackHalf, isSparks ? 0.42 : 0.14, isSparks ? 0.4 * xSign : -dims.wheelbaseHalf);
             visualPivot.localToWorld(TEMP_VEC_A);
-            spawnParticle(TEMP_VEC_A, speed, state.isBoosting && !state.isDrifting, rainActive);
+            spawnParticle(TEMP_VEC_A, speed, isSparks, rainActive);
           }
         }
       }
@@ -1366,7 +1386,7 @@ export function createCarModel(carSpec, customConfig = null, options = {}) {
         } else {
           const t = p.life / p.maxLife;
           p.pos.addScaledVector(p.vel, dt);
-          const s = p.scale * (0.6 + t * 1.45) * (1 - t * 0.85);
+          const s = p.scale * (0.55 + t * 1.4) * (1 - t * 0.85);
           dummy.position.copy(p.pos);
           dummy.rotation.set(p.life * 2.1, p.life * 1.7, 0);
           dummy.scale.setScalar(Math.max(0.01, s));
@@ -1400,6 +1420,7 @@ export function createCarModel(carSpec, customConfig = null, options = {}) {
     dims,
     applyCustomization,
     getRearWheelWorldPositions,
+    getFrontWheelWorldPositions,
     setShowcaseRotation,
     clearParticles,
     updateVisuals,

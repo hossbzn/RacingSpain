@@ -281,7 +281,7 @@ export class GarageUI {
               <button type="button" class="garage-car-card ${active ? 'is-active' : ''}" data-action="select-car" data-car-id="${car.id}">
                 <div class="car-card-top">
                   <span class="class-badge class-${car.classBadge.toLowerCase()}">${car.classBadge}</span>
-                  <span class="drivetrain-pill">${car.drivetrain}</span>
+                  <span class="drivetrain-pill">${car.rallyGroup || car.drivetrain} · ${car.drivetrain}</span>
                   <span class="car-swatch" style="background:${car.swatch}"></span>
                 </div>
                 <div class="car-card-name">${car.name}</div>
@@ -313,8 +313,8 @@ export class GarageUI {
       return `
         <div class="garage-two-col">
           <div class="tune-col">
-            ${stageBlock('Motor & Turbo', 'engineStage', c.engineStage)}
-            ${stageBlock('Óxido Nitroso', 'nitroStage', c.nitroStage)}
+            ${stageBlock('Motor', 'engineStage', c.engineStage)}
+            ${stageBlock('Turbo & Anti-Lag', 'nitroStage', c.nitroStage)}
             ${stageBlock('Aligerado Chasis', 'weightStage', c.weightStage)}
             <div class="preset-row">
               ${Object.entries(TUNING_PRESETS)

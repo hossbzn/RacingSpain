@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 
-const MAX_QUADS = 720;
+const MAX_QUADS = 1280;
 const VERTS_PER_QUAD = 6;
-const MIN_SEGMENT_DIST = 0.42;
+const MIN_SEGMENT_DIST = 0.4;
 const MAX_SEGMENT_DIST = 6.0;
-const SKID_WIDTH = 0.36;
+const SKID_WIDTH = 0.34;
 const SURFACE_LIFT = 0.065;
 
 export class SkidmarkManager {
@@ -17,11 +17,11 @@ export class SkidmarkManager {
     this.material = new THREE.MeshBasicMaterial({
       color: 0x050608,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.85,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -2,
-      side: THREE.DoubleSide
+      side: THREE.DoubleSide,
     });
 
     this.mesh = new THREE.Mesh(this.geometry, this.material);
@@ -30,10 +30,13 @@ export class SkidmarkManager {
 
     this.writeIndex = 0;
     this.activeCount = 0;
-    this.hasPrev = false;
+    this.hasPrevFront = false;
+    this.hasPrevRear = false;
 
-    this._prevLeft = new THREE.Vector3();
-    this._prevRight = new THREE.Vector3();
+    this._prevFL = new THREE.Vector3();
+    this._prevFR = new THREE.Vector3();
+    this._prevRL = new THREE.Vector3();
+    this._prevRR = new THREE.Vector3();
     this._dir = new THREE.Vector3();
     this._side = new THREE.Vector3();
     this._a = new THREE.Vector3();
@@ -70,12 +73,10 @@ export class SkidmarkManager {
     const base = this.writeIndex * VERTS_PER_QUAD * 3;
     const pos = this.positions;
 
-    // Triángulo 1: p0, p1, p2
     pos[base + 0] = p0x; pos[base + 1] = p0y; pos[base + 2] = p0z;
     pos[base + 3] = p1x; pos[base + 4] = p1y; pos[base + 5] = p1z;
     pos[base + 6] = p2x; pos[base + 7] = p2y; pos[base + 8] = p2z;
 
-    // Triángulo 2: p1, p3, p2
     pos[base + 9] = p1x; pos[base + 10] = p1y; pos[base + 11] = p1z;
     pos[base + 12] = p3x; pos[base + 13] = p3y; pos[base + 14] = p3z;
     pos[base + 15] = p2x; pos[base + 16] = p2y; pos[base + 17] = p2z;
@@ -86,34 +87,54 @@ export class SkidmarkManager {
     }
   }
 
-  update(isMarking, rearLeftWorld, rearRightWorld, roadUp) {
+  _updatePair(isMarking, hasPrevKey, prevL, prevR, curL, curR, roadUp) {
     if (!isMarking) {
-      this.hasPrev = false;
-      return;
+      this[hasPrevKey] = false;
+      return false;
     }
-
-    if (!this.hasPrev) {
-      this._prevLeft.copy(rearLeftWorld);
-      this._prevRight.copy(rearRightWorld);
-      this.hasPrev = true;
-      return;
+    if (!this[hasPrevKey]) {
+      prevL.copy(curL);
+      prevR.copy(curR);
+      this[hasPrevKey] = true;
+      return false;
     }
-
-    const distL = this._prevLeft.distanceTo(rearLeftWorld);
-    const distR = this._prevRight.distanceTo(rearRightWorld);
-
+    const distL = prevL.distanceTo(curL);
+    const distR = prevR.distanceTo(curR);
     if (distL > MAX_SEGMENT_DIST || distR > MAX_SEGMENT_DIST) {
-      this._prevLeft.copy(rearLeftWorld);
-      this._prevRight.copy(rearRightWorld);
-      return;
+      prevL.copy(curL);
+      prevR.copy(curR);
+      return false;
     }
-
     if (distL >= MIN_SEGMENT_DIST || distR >= MIN_SEGMENT_DIST) {
-      this._appendQuad(this._prevLeft, rearLeftWorld, roadUp);
-      this._appendQuad(this._prevRight, rearRightWorld, roadUp);
-      this._prevLeft.copy(rearLeftWorld);
-      this._prevRight.copy(rearRightWorld);
+      this._appendQuad(prevL, curL, roadUp);
+      this._appendQuad(prevR, curR, roadUp);
+      prevL.copy(curL);
+      prevR.copy(curR);
+      return true;
+    }
+    return false;
+  }
 
+  updateAxles(frontMark, rearMark, flWorld, frWorld, rlWorld, rrWorld, roadUp) {
+    const fChanged = this._updatePair(frontMark, 'hasPrevFront', this._prevFL, this._prevFR, flWorld, frWorld, roadUp);
+    const rChanged = this._updatePair(rearMark, 'hasPrevRear', this._prevRL, this._prevRR, rlWorld, rrWorld, roadUp);
+    if (fChanged || rChanged) {
+      this.geometry.attributes.position.needsUpdate = true;
+      this.geometry.setDrawRange(0, this.activeCount * VERTS_PER_QUAD);
+    }
+  }
+
+  update(isMarking, rearLeftWorld, rearRightWorld, roadUp) {
+    const changed = this._updatePair(
+      isMarking,
+      'hasPrevRear',
+      this._prevRL,
+      this._prevRR,
+      rearLeftWorld,
+      rearRightWorld,
+      roadUp
+    );
+    if (changed) {
       this.geometry.attributes.position.needsUpdate = true;
       this.geometry.setDrawRange(0, this.activeCount * VERTS_PER_QUAD);
     }
@@ -123,7 +144,8 @@ export class SkidmarkManager {
     this.positions.fill(0);
     this.writeIndex = 0;
     this.activeCount = 0;
-    this.hasPrev = false;
+    this.hasPrevFront = false;
+    this.hasPrevRear = false;
     this.geometry.attributes.position.needsUpdate = true;
     this.geometry.setDrawRange(0, 0);
   }

@@ -969,6 +969,364 @@ canvas.game-canvas {
   color: var(--text-dim);
 }
 
+/* Ensure desktop toolbar wraps cleanly clear of centered .race-pill */
+.hud-top-left {
+  max-width: min(336px, calc(50vw - 282px));
+}
+
+/* art of rally Stage Progress Vertical Bar */
+.stage-progress {
+  position: fixed;
+  left: max(12px, env(safe-area-inset-left));
+  top: 50%;
+  transform: translateY(-54%);
+  height: 210px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  pointer-events: none;
+  z-index: 12;
+}
+
+.stage-progress-km,
+.stage-progress-end {
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  color: rgba(255, 255, 255, 0.85);
+  background: rgba(10, 16, 26, 0.74);
+  padding: 2px 5px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.stage-progress-track {
+  position: relative;
+  flex: 1;
+  width: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 0 6px rgba(0, 0, 0, 0.6);
+}
+
+.stage-progress-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 0%;
+  border-radius: 999px;
+  background: linear-gradient(to top, #ff6b1a, #ffd100);
+}
+
+.stage-tick {
+  position: absolute;
+  left: -3px;
+  width: 12px;
+  height: 2px;
+  background: rgba(255, 255, 255, 0.48);
+  border-radius: 2px;
+}
+
+.stage-dot {
+  position: absolute;
+  left: 50%;
+  transform: translate(-50%, 50%);
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid #0c121e;
+}
+
+.stage-dot.is-player {
+  background: #ffd100;
+  width: 12px;
+  height: 12px;
+  box-shadow: 0 0 8px rgba(255, 209, 0, 0.85);
+  z-index: 3;
+}
+
+.stage-dot.is-ghost {
+  background: #00f0ff;
+  z-index: 2;
+}
+
+.stage-dot.is-rival {
+  background: #ff4e46;
+  z-index: 2;
+}
+
+/* Live Delta Badge beside Timer */
+.delta-badge {
+  font-size: 12px;
+  font-weight: 900;
+  padding: 2px 7px;
+  border-radius: 6px;
+  margin-left: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.delta-badge.is-ahead {
+  background: rgba(44, 212, 108, 0.2);
+  color: #46f08a;
+  border: 1px solid rgba(44, 212, 108, 0.5);
+}
+
+.delta-badge.is-behind {
+  background: rgba(255, 78, 70, 0.22);
+  color: #ff6e68;
+  border: 1px solid rgba(255, 78, 70, 0.5);
+}
+
+/* Co-driver Rally Pace Notes */
+.pace-note-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(11, 16, 28, 0.88);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+  padding: 5px 13px;
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
+}
+
+.pace-note-pill.is-brake {
+  border-color: rgba(255, 62, 54, 0.85);
+  background: rgba(42, 10, 14, 0.92);
+}
+
+.pace-grade {
+  display: inline-grid;
+  place-items: center;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 900;
+  color: #0b101c;
+}
+
+.pace-grade.tone-1,
+.pace-grade.tone-2 {
+  background: #ff473e;
+  color: #fff;
+}
+
+.pace-grade.tone-3 {
+  background: #ff9f1c;
+}
+
+.pace-grade.tone-4 {
+  background: #ffd100;
+}
+
+.pace-grade.tone-5,
+.pace-grade.tone-6 {
+  background: #3be2ff;
+}
+
+.pace-arrow {
+  font-size: 16px;
+  line-height: 1;
+  color: #ffd100;
+}
+
+.pace-brake-alert {
+  background: #ff3b2f;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 900;
+  padding: 2px 7px;
+  border-radius: 999px;
+  animation: pulseBrake 0.45s ease-in-out infinite alternate;
+}
+
+@keyframes pulseBrake {
+  from { transform: scale(1); }
+  to { transform: scale(1.07); }
+}
+
+/* Countdown Launch Rev Bar */
+.launch-meter {
+  position: fixed;
+  top: 51%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(290px, 76vw);
+  background: rgba(10, 15, 26, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 12px;
+  padding: 8px 12px;
+  text-align: center;
+  pointer-events: none;
+  z-index: 25;
+}
+
+.launch-meter-track {
+  position: relative;
+  height: 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  margin-bottom: 5px;
+}
+
+.launch-sweet-spot {
+  position: absolute;
+  left: 55%;
+  width: 30%;
+  top: 0;
+  bottom: 0;
+  background: rgba(44, 212, 108, 0.36);
+  border-inline: 1.5px dashed rgba(94, 255, 150, 0.85);
+}
+
+.launch-meter-fill {
+  position: relative;
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #ff9f1c, #ff3b2f);
+  border-radius: 999px;
+  transition: width 0.04s linear;
+}
+
+.launch-meter-fill.is-sweet {
+  background: linear-gradient(90deg, #2cd46c, #7dffad);
+}
+
+.launch-meter-label {
+  font-size: 10px;
+  font-weight: 800;
+  color: rgba(255, 255, 255, 0.9);
+  letter-spacing: 0.05em;
+}
+
+/* Skill / Rally Event Toast */
+.skill-toast {
+  position: fixed;
+  top: 28%;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(12, 18, 30, 0.92);
+  border: 1.5px solid #ffd100;
+  color: #ffd100;
+  font-size: 14px;
+  font-weight: 900;
+  font-style: italic;
+  padding: 6px 16px;
+  border-radius: 999px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  z-index: 24;
+  white-space: nowrap;
+}
+
+.skill-toast.is-cyan {
+  border-color: #00f0ff;
+  color: #00f0ff;
+}
+
+.skill-toast.is-green {
+  border-color: #2cd46c;
+  color: #5cf595;
+}
+
+.skill-toast.is-red {
+  border-color: #ff473e;
+  color: #ff7a73;
+}
+
+/* Tire Grip / Slip Micro-Bar */
+.grip-meter {
+  width: 152px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.grip-label {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: rgba(255, 255, 255, 0.78);
+  text-align: center;
+}
+
+.grip-track {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.grip-fill {
+  height: 100%;
+  width: 100%;
+  background: #2cd46c;
+  transition: width 0.07s linear, background-color 0.12s ease;
+}
+
+.grip-fill.is-drift {
+  background: linear-gradient(90deg, #ff9f1c, #00e5ff);
+}
+
+.grip-fill.is-slip {
+  background: #ff473e;
+}
+
+.damage-chip {
+  background: rgba(255, 120, 40, 0.25) !important;
+  border-color: rgba(255, 140, 60, 0.7) !important;
+  color: #ffb878 !important;
+}
+
+.damage-chip.is-severe {
+  background: rgba(255, 45, 45, 0.34) !important;
+  border-color: #ff473e !important;
+  color: #ff9c97 !important;
+}
+
+/* Finish Medal Badge */
+.finish-medal {
+  display: inline-block;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  padding: 5px 14px;
+  border-radius: 999px;
+  margin: 4px 0 2px;
+  border: 1.5px solid rgba(255, 255, 255, 0.3);
+}
+
+.finish-medal.medal-master {
+  background: linear-gradient(135deg, rgba(0, 217, 255, 0.25), rgba(255, 209, 0, 0.3));
+  border-color: #00f0ff;
+  color: #b7fbff;
+}
+
+.finish-medal.medal-gold {
+  background: rgba(255, 209, 0, 0.22);
+  border-color: #ffd100;
+  color: #ffe566;
+}
+
+.finish-medal.medal-silver {
+  background: rgba(210, 224, 240, 0.2);
+  border-color: #c6d4e6;
+  color: #eef5ff;
+}
+
+.finish-medal.medal-bronze {
+  background: rgba(205, 127, 50, 0.22);
+  border-color: #d9822b;
+  color: #ffbf7a;
+}
+
 /* Countdown */
 .countdown-banner {
   position: fixed;
@@ -1245,6 +1603,7 @@ canvas.game-canvas {
   inset: auto max(14px, env(safe-area-inset-right)) 198px max(14px, env(safe-area-inset-left));
   display: flex;
   justify-content: space-between;
+  align-items: flex-end;
   pointer-events: none;
   touch-action: none;
   -webkit-touch-callout: none;
@@ -1264,14 +1623,31 @@ canvas.game-canvas {
   height: 58px;
   border-radius: 50%;
   border: 2px solid rgba(255, 255, 255, 0.35);
-  background: rgba(12, 18, 28, 0.72);
+  background: rgba(12, 18, 30, 0.78);
   color: #fff;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 900;
   cursor: pointer;
   touch-action: none;
   -webkit-touch-callout: none;
   -webkit-user-select: none;
+}
+
+.touch-btn.btn-brake {
+  border-color: rgba(255, 78, 70, 0.72);
+  background: rgba(56, 14, 18, 0.8);
+}
+
+.touch-btn.btn-drift-brake {
+  border-color: rgba(255, 183, 3, 0.72);
+}
+
+.touch-btn.btn-gas {
+  border-color: rgba(44, 212, 108, 0.78);
+}
+
+.touch-btn.btn-boost {
+  border-color: rgba(0, 217, 255, 0.72);
 }
 
 .touch-btn.is-pressed {
@@ -1413,28 +1789,35 @@ canvas.game-canvas {
     display: none;
   }
   .race-stats-row {
-    padding: 5px 10px;
-    gap: 6px;
+    padding: 5px 8px;
+    gap: 5px;
   }
   .rs-main {
-    font-size: 16px;
+    font-size: 14.5px;
   }
   .rs-sub {
-    gap: 6px;
-    font-size: 10px;
+    gap: 5px;
+    font-size: 9.5px;
   }
   .rs-sub span {
     white-space: nowrap;
   }
   .rs-extra {
-    font-size: 10px;
+    font-size: 9.5px;
     white-space: nowrap;
   }
+  .hud-top-center .pace-note-pill,
   .hud-top-center .poi-toast,
   .hud-top-center .sector-banner,
   .hud-top-center .speedtrap-card,
   .hud-top-center .drift-popup {
-    margin-top: 30px;
+    margin-top: 34px;
+  }
+  .hud-top-center .pace-note-pill:not(.is-hidden) ~ .poi-toast,
+  .hud-top-center .pace-note-pill:not(.is-hidden) ~ .sector-banner,
+  .hud-top-center .pace-note-pill:not(.is-hidden) ~ .speedtrap-card,
+  .hud-top-center .pace-note-pill:not(.is-hidden) ~ .drift-popup {
+    margin-top: 4px;
   }
   .hud-top-left {
     top: calc(max(8px, env(safe-area-inset-top)) + 36px);
@@ -1469,17 +1852,37 @@ canvas.game-canvas {
     padding: 6px 8px;
   }
   .touch-controls {
-    inset: auto max(12px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom))
+    inset: auto max(12px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom))
       max(12px, env(safe-area-inset-left));
+    align-items: flex-end;
+  }
+  .touch-group-right {
+    display: grid;
+    grid-template-columns: repeat(2, 56px);
+    gap: 7px;
   }
   .touch-btn {
-    width: 64px;
-    height: 64px;
-    font-size: 12px;
+    width: 56px;
+    height: 56px;
+    font-size: 10.5px;
   }
   .hud-bottom-left {
     left: max(10px, env(safe-area-inset-left));
-    bottom: calc(max(16px, env(safe-area-inset-bottom)) + 76px);
+    bottom: calc(max(14px, env(safe-area-inset-bottom)) + 134px);
+  }
+  .hud-bottom-right {
+    right: max(10px, env(safe-area-inset-right));
+    bottom: calc(max(14px, env(safe-area-inset-bottom)) + 140px);
+  }
+  .stage-progress {
+    left: max(4px, env(safe-area-inset-left));
+    top: 136px;
+    transform: none;
+    height: 160px;
+  }
+  .pace-note-pill {
+    padding: 4px 10px;
+    font-size: 11px;
   }
   .speedo-cluster {
     width: 102px;
@@ -1507,10 +1910,6 @@ canvas.game-canvas {
   .chip-pill {
     font-size: 9px;
     padding: 2px 5px;
-  }
-  .hud-bottom-right {
-    right: max(10px, env(safe-area-inset-right));
-    bottom: calc(max(16px, env(safe-area-inset-bottom)) + 76px);
   }
   .minimap-shell {
     width: 102px;
@@ -1642,7 +2041,7 @@ canvas.game-canvas {
   .hud-top-left {
     top: max(6px, env(safe-area-inset-top));
     left: max(8px, env(safe-area-inset-left));
-    max-width: 215px;
+    max-width: 178px;
   }
   .hud-top-left .xp-pill,
   .hud-top-left .hud-car-tag,
@@ -1650,25 +2049,32 @@ canvas.game-canvas {
     display: none;
   }
   .hud-toolbar {
-    max-width: 210px;
-    gap: 4px;
+    max-width: 178px;
+    gap: 3px;
     flex-wrap: wrap;
   }
   .tool-btn {
-    padding: 4px 6px;
-    font-size: 10px;
+    padding: 3px 5px;
+    font-size: 9.5px;
   }
   .touch-controls {
-    inset: auto max(12px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom))
-      max(12px, env(safe-area-inset-left));
+    inset: auto max(10px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom))
+      max(10px, env(safe-area-inset-left));
+    align-items: flex-end;
+  }
+  .touch-group-right {
+    display: grid;
+    grid-template-columns: repeat(2, 48px);
+    gap: 6px;
   }
   .touch-btn {
-    width: 62px;
-    height: 62px;
+    width: 48px;
+    height: 48px;
+    font-size: 10px;
   }
   .hud-bottom-left {
-    left: calc(max(12px, env(safe-area-inset-left)) + 142px);
-    bottom: max(10px, env(safe-area-inset-bottom));
+    left: calc(max(10px, env(safe-area-inset-left)) + 114px);
+    bottom: max(8px, env(safe-area-inset-bottom));
   }
   .speedo-cluster {
     width: 92px;
@@ -1687,7 +2093,8 @@ canvas.game-canvas {
     font-size: 11px;
   }
   .rpm-readout,
-  .assist-chips {
+  .assist-chips,
+  .grip-meter {
     display: none;
   }
   .hud-bottom-right {
@@ -1706,10 +2113,35 @@ canvas.game-canvas {
     display: none;
   }
   .hud-top-right {
-    top: calc(max(6px, env(safe-area-inset-top)) + 98px);
+    top: calc(max(6px, env(safe-area-inset-top)) + 96px);
     right: max(10px, env(safe-area-inset-right));
-    width: 165px;
-    padding: 5px 7px;
+    width: 176px;
+    padding: 4px 6px;
+    max-height: 126px;
+    overflow: hidden;
+  }
+  .standings-title {
+    font-size: 8.5px;
+    margin-bottom: 3px;
+  }
+  .standing-row {
+    font-size: 9.5px;
+    padding: 2px 4px;
+    white-space: nowrap;
+  }
+  .st-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .stage-progress {
+    left: max(4px, env(safe-area-inset-left));
+    top: 106px;
+    transform: none;
+    height: 112px;
+  }
+  .pace-note-pill {
+    padding: 3px 9px;
+    font-size: 11px;
   }
 }
 

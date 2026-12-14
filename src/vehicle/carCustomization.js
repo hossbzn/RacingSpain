@@ -235,12 +235,35 @@ export function computeTunedSpec(baseSpec, customInput) {
   const powerToWeightRatio = (tunedHp / tunedWeightKg) / (baseSpec.hp / baseSpec.weightKg);
 
   const topSpeed =
-    baseSpec.topSpeed * (1 + eStage * 0.055 - spoilerDragPenalty) + (wStage * 0.35);
+    baseSpec.topSpeed * (1 + eStage * 0.042 - spoilerDragPenalty) + wStage * 0.35;
   const acceleration =
-    baseSpec.acceleration * Math.pow(powerToWeightRatio, 0.85) * (1 + eStage * 0.035);
-  const boostPower = 1.24 + nStage * 0.06;
+    baseSpec.acceleration * Math.pow(powerToWeightRatio, 0.85) * (1 + eStage * 0.065);
+  const boostPower = 1.14 + nStage * 0.035;
   const boostCapacity = 100 + nStage * 18;
   const boostRate = baseSpec.boostRate * (1 + nStage * 0.14);
+
+  const frontBiteBonus = (custom.frontCamber / 12) * 0.14 + (custom.splitter === 'race' ? 0.05 : 0);
+  const rearSlideBias = (custom.rearCamber / 12) * 0.16;
+
+  const maxLatG = clamp(
+    (baseSpec.maxLatG || 2.15) +
+      wStage * 0.06 +
+      (custom.splitter === 'race' ? 0.05 : 0) +
+      frontBiteBonus * 0.25 -
+      rearSlideBias * 0.18,
+    1.65,
+    2.95
+  );
+  const brakeG = clamp((baseSpec.brakeG || 2.45) + wStage * 0.10, 1.9, 3.4);
+  const aeroDownforceG = clamp(
+    (baseSpec.aeroDownforceG || 0.12) +
+      (custom.spoiler === 'gt_wing' ? 0.15 : custom.spoiler === 'ducktail' ? 0.05 : custom.spoiler === 'none' ? -0.04 : 0.02) +
+      (custom.splitter === 'race' ? 0.05 : 0),
+    0.02,
+    0.85
+  );
+  const weightBiasF = baseSpec.weightBiasF ?? 0.52;
+  const driftSlideGrip = clamp((baseSpec.driftSlideGrip ?? 0.80) - rearSlideBias * 0.25, 0.65, 0.92);
 
   const gripFactor = clamp(
     baseSpec.gripFactor * (1 + wStage * 0.035 + spoilerGripBonus + splitterGripBonus + camberStraightGripOffset),
@@ -251,7 +274,7 @@ export function computeTunedSpec(baseSpec, customInput) {
   const turnRate = baseSpec.turnRate * (1 + wStage * 0.025 + (custom.frontCamber / 12) * 0.05);
 
   // Derived realistic display metrics
-  const topKmh = Math.round(topSpeed * 3.6 * 1.08);
+  const topKmh = Math.round(topSpeed * 3.6);
   const pw = tunedHp / (tunedWeightKg / 1000); // CV per metric ton
   const dtMult =
     baseSpec.drivetrain === 'AWD'
@@ -307,6 +330,13 @@ export function computeTunedSpec(baseSpec, customInput) {
     rating: baseClassScore,
     topSpeed,
     acceleration,
+    maxLatG,
+    brakeG,
+    weightBiasF,
+    aeroDownforceG,
+    driftSlideGrip,
+    frontBiteBonus,
+    rearSlideBias,
     turnRate,
     gripFactor,
     driftFactor,

@@ -42,15 +42,32 @@ export class HudManager {
     this._trapTimer = 0;
     this._poiTimer = 0;
     this._bankTimer = 0;
+    this._skillTimer = 0;
     this._lastSpeedText = '';
     this._lastGearText = '';
     this._lastTimeText = '';
+    this._lastDeltaText = '';
+    this._lastNoteKey = '';
   }
 
   _template() {
     return `
       <div class="speed-lines" data-ref="speedLines"></div>
       <div class="gamertags-layer" data-ref="gamertags"></div>
+
+      <div class="stage-progress" data-ref="stageProgress" aria-hidden="true">
+        <div class="stage-progress-km" data-ref="stageKmText">0.0/5.9</div>
+        <div class="stage-progress-track">
+          <div class="stage-progress-fill" data-ref="stageFill"></div>
+          <span class="stage-tick" style="bottom: 33%"></span>
+          <span class="stage-tick" style="bottom: 63%" title="Revolt de la Paella"></span>
+          <span class="stage-tick" style="bottom: 72%" title="Mirador BCN"></span>
+          <div class="stage-dot is-ghost is-hidden" data-ref="stageGhostDot"></div>
+          <div class="stage-dot is-rival is-hidden" data-ref="stageRivalDot"></div>
+          <div class="stage-dot is-player" data-ref="stagePlayerDot"></div>
+        </div>
+        <div class="stage-progress-end">META</div>
+      </div>
 
       <div class="hud-top-left">
         <div class="xp-pill" data-ref="xpPill">
@@ -61,7 +78,7 @@ export class HudManager {
         <div class="hud-toolbar">
           <button type="button" class="tool-btn" data-hud-act="garage" title="Volver al Garaje [G / Esc]">🏁 Garaje [G]</button>
           <button type="button" class="tool-btn" data-hud-act="weather" data-ref="weatherBtn" title="Cambiar clima [L]">☀ Migdia [L]</button>
-          <button type="button" class="tool-btn" data-hud-act="camera" data-ref="camBtn" title="Cambiar cámara [C]">📷 Chase [C]</button>
+          <button type="button" class="tool-btn" data-hud-act="camera" data-ref="camBtn" title="Cambiar cámara [C]">📷 Rally 3/4 [C]</button>
           <button type="button" class="tool-btn" data-hud-act="orbit" data-ref="orbitBtn" title="Cámara Libre / Mirador [V]">🔭 Mirador [V]</button>
           <button type="button" class="tool-btn" data-hud-act="mute" data-ref="muteBtn" title="Sonido [M]">🔊</button>
           <button type="button" class="tool-btn" data-hud-act="restart" title="Reiniciar [R]">↺</button>
@@ -78,6 +95,7 @@ export class HudManager {
           <div class="race-mode-bar" data-ref="modeBar">CRONO + FANTASMA · BP-1417</div>
           <div class="race-stats-row">
             <div class="rs-main" data-ref="timerVal">00:00.00</div>
+            <span class="delta-badge is-hidden" data-ref="deltaBadge">+0.00</span>
             <div class="rs-sep"></div>
             <div class="rs-sub">
               <span>SECTOR <strong data-ref="sectorVal">1/3</strong></span>
@@ -88,6 +106,7 @@ export class HudManager {
           </div>
         </div>
 
+        <div class="pace-note-pill is-hidden" data-ref="paceNote"></div>
         <div class="sector-banner is-hidden" data-ref="sectorBanner"></div>
         <div class="poi-toast is-hidden" data-ref="poiToast"></div>
         <div class="speedtrap-card is-hidden" data-ref="trapCard"></div>
@@ -100,6 +119,14 @@ export class HudManager {
       </div>
 
       <div class="countdown-banner is-hidden" data-ref="countdown">3</div>
+      <div class="launch-meter is-hidden" data-ref="launchMeter">
+        <div class="launch-meter-track">
+          <div class="launch-sweet-spot"></div>
+          <div class="launch-meter-fill" data-ref="launchFill"></div>
+        </div>
+        <div class="launch-meter-label" data-ref="launchLabel">MANTÉN GAS EN ZONA VERDE · SALIDA PERFECTA</div>
+      </div>
+      <div class="skill-toast is-hidden" data-ref="skillToast"></div>
 
       <div class="hud-bottom-left">
         <div class="speedo-cluster">
@@ -120,10 +147,15 @@ export class HudManager {
             </div>
           </div>
         </div>
+        <div class="grip-meter">
+          <span class="grip-label" data-ref="gripText">AGARRE 100%</span>
+          <div class="grip-track"><div class="grip-fill" data-ref="gripFill"></div></div>
+        </div>
         <div class="assist-chips">
-          <button type="button" class="chip-btn is-on" data-hud-act="esp" data-ref="espChip">ESP [T]</button>
-          <span class="chip-pill is-off" data-ref="driftChip">DRIFT</span>
-          <span class="chip-pill nitro-pill" data-ref="nitroChip">NITRO 75%</span>
+          <button type="button" class="chip-btn is-on" data-hud-act="esp" data-ref="espChip">RALLY [T]</button>
+          <span class="chip-pill is-off" data-ref="driftChip">SLIP 0°</span>
+          <span class="chip-pill nitro-pill" data-ref="nitroChip">ANTI-LAG 75%</span>
+          <span class="chip-pill damage-chip is-hidden" data-ref="damageChip">DAÑO 0%</span>
         </div>
       </div>
 
@@ -333,8 +365,13 @@ export class HudManager {
   }
 
   setCameraInfo(mode, orbitMode) {
-    const names = { chase: 'Chase', far: 'Lejos', hood: 'Capó' };
-    this.refs.camBtn.textContent = `📷 ${names[mode] || 'Chase'} [C]`;
+    const names = {
+      rally: 'Rally 3/4',
+      rally_high: 'Helicóptero',
+      chase: 'Chase',
+      hood: 'Capó',
+    };
+    this.refs.camBtn.textContent = `📷 ${names[mode] || 'Rally 3/4'} [C]`;
     this.refs.orbitBtn.classList.toggle('is-active', Boolean(orbitMode));
   }
 
@@ -353,6 +390,10 @@ export class HudManager {
   }
 
   setCountdown(text) {
+    const showLaunch = Boolean(text && text !== 'GAS!');
+    if (this.refs.launchMeter) {
+      this.refs.launchMeter.classList.toggle('is-hidden', !showLaunch);
+    }
     if (!text) {
       this.refs.countdown.classList.add('is-hidden');
       return;
@@ -360,6 +401,78 @@ export class HudManager {
     this.refs.countdown.textContent = text;
     this.refs.countdown.classList.remove('is-hidden');
     this.refs.countdown.classList.toggle('is-go', text === 'GAS!');
+  }
+
+  updateLaunchMeter(revNormalized) {
+    if (!this.refs.launchFill) return;
+    const pct = Math.max(0, Math.min(100, Math.round((revNormalized || 0) * 100)));
+    this.refs.launchFill.style.width = `${pct}%`;
+    const inSweet = pct >= 55 && pct <= 85;
+    this.refs.launchFill.classList.toggle('is-sweet', inSweet);
+    if (this.refs.launchLabel) {
+      this.refs.launchLabel.textContent = inSweet
+        ? 'ZONA ÓPTIMA · ¡LISTO PARA SALIDA!'
+        : pct > 85
+          ? '¡EXCESO DE VUELTAS! SUELTA UN PELO'
+          : 'MANTÉN GAS EN ZONA VERDE (55–85%)';
+    }
+  }
+
+  showSkillToast(text, tone = 'gold', duration = 1.65) {
+    if (!this.refs.skillToast || !text) return;
+    this._skillTimer = duration;
+    this.refs.skillToast.textContent = text;
+    this.refs.skillToast.className = `skill-toast is-${tone}`;
+  }
+
+  setPaceNote(note) {
+    const el = this.refs.paceNote;
+    if (!el) return;
+    if (!note) {
+      el.classList.add('is-hidden');
+      this._lastNoteKey = '';
+      return;
+    }
+    const key = `${note.grade}|${note.dir}|${note.text}|${note.brake ? 1 : 0}`;
+    if (key === this._lastNoteKey) return;
+    this._lastNoteKey = key;
+
+    const arrow = note.dir < 0 ? '↰' : '↱';
+    const brakeHtml = note.brake ? '<span class="pace-brake-alert">¡FRENA!</span>' : '';
+    el.innerHTML = `
+      <span class="pace-grade tone-${note.grade}">${note.grade}</span>
+      <span class="pace-arrow">${arrow}</span>
+      <span class="pace-text">${note.text}</span>
+      ${brakeHtml}
+    `;
+    el.className = `pace-note-pill${note.brake ? ' is-brake' : ''}`;
+  }
+
+  setStageProgress(progress, ghostProgress = null, rivalProgress = null, distKm = 0, totalKm = 5.93) {
+    const clamp01 = (v) => Math.max(0, Math.min(1, v || 0));
+    const p = clamp01(progress);
+    const pct = (p * 100).toFixed(2);
+    if (this.refs.stageFill) this.refs.stageFill.style.height = `${pct}%`;
+    if (this.refs.stagePlayerDot) this.refs.stagePlayerDot.style.bottom = `${pct}%`;
+    if (this.refs.stageKmText) {
+      this.refs.stageKmText.textContent = `${distKm.toFixed(1)}/${totalKm.toFixed(1)}`;
+    }
+    if (this.refs.stageGhostDot) {
+      if (ghostProgress !== null && ghostProgress !== undefined) {
+        this.refs.stageGhostDot.style.bottom = `${(clamp01(ghostProgress) * 100).toFixed(2)}%`;
+        this.refs.stageGhostDot.classList.remove('is-hidden');
+      } else {
+        this.refs.stageGhostDot.classList.add('is-hidden');
+      }
+    }
+    if (this.refs.stageRivalDot) {
+      if (rivalProgress !== null && rivalProgress !== undefined) {
+        this.refs.stageRivalDot.style.bottom = `${(clamp01(rivalProgress) * 100).toFixed(2)}%`;
+        this.refs.stageRivalDot.classList.remove('is-hidden');
+      } else {
+        this.refs.stageRivalDot.classList.add('is-hidden');
+      }
+    }
   }
 
   showSectorSplit(sectorNum, splitMs, isBest) {
@@ -404,19 +517,43 @@ export class HudManager {
     this.refs.finishModal.classList.add('is-hidden');
   }
 
-  showFinish({ mode, totalTimeMs, isNewBest, bestTimeMs, driftScore, topSpeedKmh, speedTrapKmh, rank, xpGained, startedMidStage }) {
-    const starCount =
-      mode === 'drift'
-        ? driftScore >= 18000 ? 3 : driftScore >= 8000 ? 2 : 1
-        : mode === 'race'
-        ? rank === 1 ? 3 : rank === 2 ? 2 : 1
-        : totalTimeMs < 135000 ? 3 : totalTimeMs < 165000 ? 2 : 1;
-    const stars = '★'.repeat(starCount) + '☆'.repeat(3 - starCount);
+  showFinish({
+    mode,
+    totalTimeMs,
+    isNewBest,
+    bestTimeMs,
+    driftScore,
+    topSpeedKmh,
+    speedTrapKmh,
+    rank,
+    xpGained,
+    startedMidStage,
+    flickCount = 0,
+    apexCount = 0,
+    damagePct = 0,
+    rallyGroup = 'Grupo B',
+  }) {
+    let medal = { label: '🥉 BRONCE RALLY', cls: 'bronze', stars: 1 };
+    if (mode === 'drift') {
+      if (driftScore >= 24000) medal = { label: '👑 MAESTRO ARRABASSADA', cls: 'master', stars: 3 };
+      else if (driftScore >= 14000) medal = { label: '🥇 ORO RALLY', cls: 'gold', stars: 3 };
+      else if (driftScore >= 7000) medal = { label: '🥈 PLATA RALLY', cls: 'silver', stars: 2 };
+    } else if (mode === 'race') {
+      if (rank === 1 && damagePct < 15) medal = { label: '👑 MAESTRO ARRABASSADA', cls: 'master', stars: 3 };
+      else if (rank === 1) medal = { label: '🥇 ORO RALLY', cls: 'gold', stars: 3 };
+      else if (rank === 2) medal = { label: '🥈 PLATA RALLY', cls: 'silver', stars: 2 };
+    } else {
+      if (!startedMidStage && totalTimeMs < 132000) medal = { label: '👑 MAESTRO ARRABASSADA', cls: 'master', stars: 3 };
+      else if (totalTimeMs < 148000) medal = { label: '🥇 ORO RALLY', cls: 'gold', stars: 3 };
+      else if (totalTimeMs < 175000) medal = { label: '🥈 PLATA RALLY', cls: 'silver', stars: 2 };
+    }
+    const stars = '★'.repeat(medal.stars) + '☆'.repeat(3 - medal.stars);
 
     this.refs.finishModal.innerHTML = `
       <div class="finish-card">
-        <div class="finish-badge">META · TIBIDABO / MIRADOR FONT GROGA</div>
+        <div class="finish-badge">META · TIBIDABO / MIRADOR FONT GROGA · ${rallyGroup}</div>
         <h2>${mode === 'race' ? `POSICIÓN ${rank}.º DE 4` : isNewBest ? '¡NUEVO RÉCORD EN L\'ARRABASSADA!' : 'TRAMO COMPLETADO'}</h2>
+        <div class="finish-medal medal-${medal.cls}">${medal.label}</div>
         <div class="finish-stars">${stars}</div>
         <div class="finish-grid">
           <div><span>TIEMPO</span><strong>${formatTimeMs(totalTimeMs)}</strong></div>
@@ -424,6 +561,8 @@ export class HudManager {
           <div><span>PUNTOS DRIFT</span><strong>${driftScore.toLocaleString()}</strong></div>
           <div><span>VEL. MÁXIMA</span><strong>${topSpeedKmh} km/h</strong></div>
           <div><span>RADAR MIRADOR</span><strong>${speedTrapKmh ? `${speedTrapKmh} km/h` : '--'}</strong></div>
+          <div><span>FLICK / ÁPICES</span><strong>${flickCount} · ${apexCount}</strong></div>
+          <div><span>DAÑO CHASIS</span><strong>${Math.round(damagePct)}%</strong></div>
           <div><span>EXPERIENCIA</span><strong class="xp-gain">+${xpGained} XP</strong></div>
         </div>
         <div class="finish-actions">
@@ -449,10 +588,19 @@ export class HudManager {
     this.refs.poiToast.classList.add('is-hidden');
     this.refs.trapCard.classList.add('is-hidden');
     this.refs.driftPopup.classList.add('is-hidden');
+    if (this.refs.paceNote) this.refs.paceNote.classList.add('is-hidden');
+    if (this.refs.skillToast) this.refs.skillToast.classList.add('is-hidden');
+    if (this.refs.launchMeter) this.refs.launchMeter.classList.add('is-hidden');
+    if (this.refs.deltaBadge) this.refs.deltaBadge.classList.add('is-hidden');
+    if (this.refs.damageChip) this.refs.damageChip.classList.add('is-hidden');
     this._sectorTimer = 0;
     this._poiTimer = 0;
     this._trapTimer = 0;
     this._bankTimer = 0;
+    this._skillTimer = 0;
+    this._lastDeltaText = '';
+    this._lastNoteKey = '';
+    this.setStageProgress(0, null, null, 0, (this.track.finishDistance || 5930) / 1000);
 
     if (mode === 'drift') {
       this.refs.extraMetric.textContent = 'DRIFT 0 pts';
@@ -463,7 +611,25 @@ export class HudManager {
     }
   }
 
-  update(state, { raceTimeMs, currentSector, mode, bestTimeMs, standings, gamertags, ghostPt, rivalPts, heading, dt }) {
+  update(
+    state,
+    {
+      raceTimeMs,
+      currentSector,
+      mode,
+      bestTimeMs,
+      standings,
+      gamertags,
+      ghostPt,
+      rivalPts,
+      heading,
+      dt,
+      ghostDeltaSec = null,
+      ghostProgress = null,
+      rivalProgress = null,
+      paceNote = null,
+    }
+  ) {
     // Auto-expire transient popups
     if (this._sectorTimer > 0) {
       this._sectorTimer -= dt;
@@ -480,6 +646,12 @@ export class HudManager {
     if (this._bankTimer > 0) {
       this._bankTimer -= dt;
       if (this._bankTimer <= 0) this.refs.driftPopup.classList.add('is-hidden');
+    }
+    if (this._skillTimer > 0) {
+      this._skillTimer -= dt;
+      if (this._skillTimer <= 0 && this.refs.skillToast) {
+        this.refs.skillToast.classList.add('is-hidden');
+      }
     }
 
     // Speed, Gear, RPM & Arc gauges
@@ -505,17 +677,48 @@ export class HudManager {
     const boostFrac = Math.min(1, Math.max(0, (state.boostPct || 0) / 100));
     this.refs.boostArc.setAttribute('stroke-dasharray', `${Math.round(boostFrac * 386)} 520`);
 
-    this.refs.espChip.textContent = state.espEnabled ? 'ESP [T]' : 'ESP OFF [T]';
-    this.refs.espChip.classList.toggle('is-on', state.espEnabled);
-    this.refs.espChip.classList.toggle('is-off', !state.espEnabled);
+    // Tire grip & slip micro-bar
+    if (this.refs.gripFill && this.refs.gripText) {
+      const maxSlip = Math.max(state.frontSlipRatio || 0, state.rearSlipRatio || 0);
+      const gripPct = Math.max(12, Math.min(100, Math.round((1 - Math.min(0.88, maxSlip * 0.7)) * 100)));
+      this.refs.gripFill.style.width = `${gripPct}%`;
+      this.refs.gripFill.classList.toggle('is-drift', Boolean(state.isDrifting));
+      this.refs.gripFill.classList.toggle('is-slip', !state.isDrifting && maxSlip > 0.72);
+      const slipDeg = Math.abs(state.slipAngleDeg || 0);
+      this.refs.gripText.textContent = state.isDrifting
+        ? `SLIP ÓPTIMO · ${slipDeg}°`
+        : maxSlip > 0.72
+          ? `LÍMITE AGARRE · ${gripPct}%`
+          : `AGARRE ${gripPct}%`;
+    }
 
-    this.refs.driftChip.classList.toggle('is-active', state.isDrifting);
-    this.refs.driftChip.classList.toggle('is-off', !state.isDrifting);
-    this.refs.nitroChip.textContent = `NITRO ${Math.round(state.boostPct)}%`;
+    const isRally = (state.assistMode || (state.espEnabled ? 'rally' : 'pro')) === 'rally';
+    this.refs.espChip.textContent = isRally ? 'RALLY [T]' : 'PRO [T]';
+    this.refs.espChip.classList.toggle('is-on', isRally);
+    this.refs.espChip.classList.toggle('is-off', !isRally);
+
+    const slipDegAbs = Math.abs(state.slipAngleDeg || 0);
+    const sliding = Boolean(state.isDrifting || slipDegAbs >= 12);
+    this.refs.driftChip.textContent = state.isDrifting ? `DRIFT ${slipDegAbs}°` : `SLIP ${slipDegAbs}°`;
+    this.refs.driftChip.classList.toggle('is-active', sliding);
+    this.refs.driftChip.classList.toggle('is-off', !sliding);
+
+    this.refs.nitroChip.textContent = `ANTI-LAG ${Math.round(state.boostPct)}%`;
     this.refs.nitroChip.classList.toggle('is-boosting', state.isBoosting || state.isDriftBoosting);
 
+    if (this.refs.damageChip) {
+      const dmg = Math.round(state.damagePct || 0);
+      if (dmg >= 1) {
+        this.refs.damageChip.textContent = `DAÑO ${dmg}%`;
+        this.refs.damageChip.classList.remove('is-hidden');
+        this.refs.damageChip.classList.toggle('is-severe', dmg >= 40);
+      } else {
+        this.refs.damageChip.classList.add('is-hidden');
+      }
+    }
+
     // Peripheral boost streaks
-    const fast = state.isBoosting || state.speedKmh >= 170;
+    const fast = state.isBoosting || state.speedKmh >= 165;
     this.refs.speedLines.classList.toggle('is-active', fast);
 
     // Timer & track telemetry
@@ -524,9 +727,34 @@ export class HudManager {
       this._lastTimeText = tStr;
       this.refs.timerVal.textContent = tStr;
     }
+
+    if (this.refs.deltaBadge) {
+      if (ghostDeltaSec !== null && ghostDeltaSec !== undefined && Number.isFinite(ghostDeltaSec)) {
+        const sign = ghostDeltaSec >= 0 ? '+' : '';
+        const dTxt = `${sign}${ghostDeltaSec.toFixed(2)}s`;
+        if (dTxt !== this._lastDeltaText) {
+          this._lastDeltaText = dTxt;
+          this.refs.deltaBadge.textContent = dTxt;
+        }
+        this.refs.deltaBadge.classList.remove('is-hidden', 'is-ahead', 'is-behind');
+        this.refs.deltaBadge.classList.add(ghostDeltaSec <= 0 ? 'is-ahead' : 'is-behind');
+      } else if (!this.refs.deltaBadge.classList.contains('is-hidden')) {
+        this.refs.deltaBadge.classList.add('is-hidden');
+      }
+    }
+
     this.refs.sectorVal.textContent = `${currentSector}/${this.track.sectors.length}`;
     this.refs.distVal.textContent = `${(state.distance / 1000).toFixed(2)} / ${(this.track.finishDistance / 1000).toFixed(2)} km`;
     this.refs.altVal.textContent = `${Math.round(148 + state.position.y)} m`;
+
+    this.setStageProgress(
+      state.progress,
+      ghostProgress,
+      rivalProgress,
+      (state.distance || 0) / 1000,
+      (this.track.finishDistance || 5930) / 1000
+    );
+    this.setPaceNote(paceNote);
 
     if (mode === 'drift') {
       this.refs.extraMetric.textContent = `DRIFT ${state.totalDriftScore.toLocaleString()} pts`;

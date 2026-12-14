@@ -55,6 +55,59 @@ function readUrlParams() {
   return { dist, tod, mode, car, autoplay, look };
 }
 
+function scanUpcomingCorner(track, dist, speedKmh) {
+  const aheadMin = Math.max(42, speedKmh * 0.45);
+  const aheadMax = Math.max(140, speedKmh * 0.95);
+  let peakCurv = 0;
+  let peakDir = 0;
+  let peakDist = aheadMax;
+
+  for (let d = 22; d <= aheadMax; d += 12) {
+    const s1 = track.sampleAtDistance(dist + d);
+    const absC = Math.abs(s1.curvature || 0);
+    if (absC > peakCurv && absC > 0.0085) {
+      const s2 = track.sampleAtDistance(dist + d + 12);
+      const dtx = s2.tangent.x - s1.tangent.x;
+      const dtz = s2.tangent.z - s1.tangent.z;
+      const rightDot = dtx * s1.right.x + dtz * s1.right.z;
+      peakCurv = absC;
+      peakDir = rightDot >= 0 ? 1 : -1;
+      peakDist = d;
+    }
+  }
+  if (peakCurv < 0.011 || peakDist > aheadMin + 105) return null;
+
+  const radius = 1 / Math.max(0.0001, peakCurv);
+  let grade = 6;
+  let desc = 'RÁPIDA';
+  if (radius < 26) {
+    grade = 1;
+    desc = radius < 18 ? 'HORQUILLA' : 'PAELLA';
+  } else if (radius < 42) {
+    grade = 2;
+    desc = 'CERRADA';
+  } else if (radius < 64) {
+    grade = 3;
+    desc = 'MEDIA';
+  } else if (radius < 95) {
+    grade = 4;
+    desc = 'ABIERTA';
+  } else if (radius < 145) {
+    grade = 5;
+    desc = 'VELOZ';
+  }
+
+  const safeKmh = Math.sqrt(radius * 18.5) * 3.6;
+  const needBrake = speedKmh > safeKmh + 18 && peakDist < Math.max(70, speedKmh * 0.65);
+  const side = peakDir < 0 ? 'IZQ' : 'DER';
+  return {
+    grade,
+    dir: peakDir,
+    text: `${grade} ${side} · ${desc}`,
+    brake: needBrake,
+  };
+}
+
 function main() {
   const root = document.getElementById('app');
   if (!root) return;
@@ -117,6 +170,8 @@ function main() {
 
   const rearLeft = new THREE.Vector3();
   const rearRight = new THREE.Vector3();
+  const frontLeft = new THREE.Vector3();
+  const frontRight = new THREE.Vector3();
 
   let countdownTimer = 0;
   let raceTimeMs = 0;
@@ -128,6 +183,11 @@ function main() {
   let triggeredPois = new Set();
   let lastTrapKmh = 0;
   let knockedPropsCount = 0;
+  let flickCount = 0;
+  let apexCount = 0;
+  let prevPlayerRank = 4;
+  let wallToastCooldown = 0;
+  let slipstreamToastCooldown = 0;
   let clockElapsed = 0;
   let finishSummaryShown = false;
 
@@ -211,13 +271,18 @@ function main() {
     }
     lastTrapKmh = 0;
     knockedPropsCount = 0;
+    flickCount = 0;
+    apexCount = 0;
+    prevPlayerRank = 4;
+    wallToastCooldown = 0;
+    slipstreamToastCooldown = 0;
     finishSummaryShown = false;
 
     ghost.startRun(spawnDist);
     rivals.reset(spawnDist, selectedMode === 'race');
 
     appPhase = skipCountdown ? 'playing' : 'countdown';
-    countdownTimer = skipCountdown ? 0 : 2.7;
+    countdownTimer = skipCountdown ? 0 : 1.5;
 
     applyVisibilityForPhase();
 
@@ -227,6 +292,7 @@ function main() {
     if (urlOpts.look === 'bcn') {
       const sagrada = BARCELONA_LANDMARKS.sagradaFamilia;
       const targetVec = sagrada ? new THREE.Vector3(sagrada.x, sagrada.y + 45, sagrada.z) : new THREE.Vector3(2600, 40, 2100);
+      chaseCamera.orbitMode = true;
       chaseCamera.pointAtWorldTarget(state.position, targetVec, 7.2, 0.09);
       // Force immediate camera snap to look over Mirador toward Barcelona
       const horizR = Math.cos(chaseCamera.orbitPitch) * chaseCamera.orbitDist;
@@ -415,19 +481,29 @@ function main() {
         mode: selectedMode,
         weather: atmosphere.getState().id,
         carId: selectedCarId,
+        rallyGroup: tunedSpec.rallyGroup,
         classBadge: tunedSpec.classBadge,
         hp: tunedSpec.hp,
         weightKg: tunedSpec.weightKg,
         speedKmh: st.speedKmh,
         gear: st.gear,
         rpm: st.rpm,
+        assistMode: st.assistMode,
         espEnabled: st.espEnabled,
         boostPct: Math.round(st.boostPct),
+        slipAngleDeg: st.slipAngleDeg,
+        latG: st.latG,
+        longG: st.longG,
+        frontLoad: st.frontLoad,
+        wallImpactStrength: st.wallImpactStrength,
+        damagePct: Math.round(st.damagePct || 0),
         distance: Math.round(st.distance * 10) / 10,
         elevationM: Math.round(148 + st.position.y),
         isDrifting: st.isDrifting,
         activeDriftPoints: st.activeDriftPoints,
         totalDriftScore: st.totalDriftScore,
+        flickCount,
+        apexCount,
         knockedPropsCount,
         landmarksTriggered: Array.from(triggeredPois),
         cameraPos: chaseCamera.camera.position.toArray().map((n) => Math.round(n * 10) / 10),
@@ -483,20 +559,30 @@ function main() {
       return;
     }
 
-    // Countdown handling
+    const input = controls.getInput();
+
+    // Countdown handling (snappy 1.5s rally countdown + launch rev bar)
     if (appPhase === 'countdown') {
       countdownTimer -= dt;
-      if (countdownTimer > 1.8) hudUI.setCountdown('3');
-      else if (countdownTimer > 0.9) hudUI.setCountdown('2');
+      if (countdownTimer > 1.0) hudUI.setCountdown('3');
+      else if (countdownTimer > 0.5) hudUI.setCountdown('2');
       else if (countdownTimer > 0) hudUI.setCountdown('1');
       else {
         appPhase = 'playing';
+        const launchRes = carPhysics.triggerLaunch();
+        if (launchRes === 'perfect') {
+          audio.playPerfectLaunch();
+          hudUI.showSkillToast('🚀 SALIDA PERFECTA!', 'green', 1.6);
+        } else if (launchRes === 'good') {
+          hudUI.showSkillToast('⚡ BUENA SALIDA', 'cyan', 1.2);
+        } else if (launchRes === 'wheelspin') {
+          hudUI.showSkillToast('🔥 PATINADA EN SALIDA', 'gold', 1.2);
+        }
         hudUI.setCountdown('GAS!');
-        setTimeout(() => hudUI.setCountdown(null), 650);
+        setTimeout(() => hudUI.setCountdown(null), 550);
       }
     }
 
-    const input = controls.getInput();
     const allowDrive = appPhase === 'playing';
     if (allowDrive) {
       raceTimeMs += dt * 1000;
@@ -504,6 +590,25 @@ function main() {
 
     carPhysics.update(input, dt, allowDrive, atmosState);
     const state = carPhysics.getState();
+    if (appPhase === 'countdown') {
+      hudUI.updateLaunchMeter(state.launchRevNormalized);
+    }
+
+    wallToastCooldown = Math.max(0, wallToastCooldown - dt);
+    slipstreamToastCooldown = Math.max(0, slipstreamToastCooldown - dt);
+    if (state.justScandiFlick) {
+      flickCount += 1;
+      hudUI.showSkillToast('⚡ SCANDINAVIAN FLICK +250', 'gold', 1.5);
+    }
+    if (state.justHitApex) {
+      apexCount += 1;
+      hudUI.showSkillToast('🎯 ÁPICE PERFECTO +150', 'cyan', 1.25);
+    }
+    if (state.wallImpactStrength > 0.35 && wallToastCooldown <= 0) {
+      wallToastCooldown = 1.6;
+      hudUI.showSkillToast('💥 IMPACTO GUARDARRAÍL', 'red', 1.3);
+    }
+    const paceNote = allowDrive || appPhase === 'countdown' ? scanUpcomingCorner(track, state.distance, state.speedKmh) : null;
 
     // Dynamic track culling, atmosphere, animated Barcelona skyline & props
     track.updateVisibility(state.distance);
@@ -518,18 +623,34 @@ function main() {
 
     carModel.updateVisuals(state, input, dt, atmosState);
 
-    // Skidmarks
-    const shouldMark = (state.isDrifting || Math.abs(state.driftAngle) > 0.16) && Math.abs(state.speed) > 9;
+    // 4-wheel progressive skidmarks
+    const frontMark =
+      ((state.frontSlipRatio || 0) > 0.72 || state.wallImpactStrength > 0.2) && Math.abs(state.speed) > 9;
+    const rearMark =
+      (state.isDrifting || Math.abs(state.slipAngle) > 0.16 || (state.rearSlipRatio || 0) > 0.58) &&
+      Math.abs(state.speed) > 8;
+    carModel.getFrontWheelWorldPositions(frontLeft, frontRight);
     carModel.getRearWheelWorldPositions(rearLeft, rearRight);
     const roadUp = carPhysics.roadSample ? carPhysics.roadSample.up : new THREE.Vector3(0, 1, 0);
-    skidmarks.update(shouldMark, rearLeft, rearRight, roadUp);
+    skidmarks.updateAxles(frontMark, rearMark, frontLeft, frontRight, rearLeft, rearRight, roadUp);
 
-    // Ghost & Rivals
+    // Ghost, Rivals & Slipstream
     if (allowDrive) {
       ghost.recordSample(raceTimeMs, state);
     }
     ghost.update(raceTimeMs, selectedMode === 'time' && allowDrive);
     rivals.update(dt, allowDrive, state, raceTimeMs, atmosState);
+
+    if (selectedMode === 'race' && allowDrive) {
+      const slip = rivals.computeSlipstream(state);
+      carPhysics.setSlipstream(slip ? slip.strength : 0);
+      if (slip && slip.strength > 0.34 && slipstreamToastCooldown <= 0) {
+        slipstreamToastCooldown = 3.2;
+        hudUI.showSkillToast(`💨 REBUFO · ${slip.targetTag}`, 'cyan', 1.3);
+      }
+    } else {
+      carPhysics.setSlipstream(0);
+    }
 
     // Sectors
     while (
@@ -575,6 +696,17 @@ function main() {
     const speedRatio = Math.min(1, Math.abs(state.speed) / Math.max(1, tunedSpec.topSpeed));
     chaseCamera.update(state, dt, speedRatio);
 
+    const standings = selectedMode === 'race' ? rivals.getStandings(state.distance) : [];
+    if (selectedMode === 'race' && allowDrive && standings.length) {
+      const pEntry = standings.find((s) => s.isPlayer);
+      if (pEntry) {
+        if (pEntry.rank < prevPlayerRank) {
+          hudUI.showSkillToast(`⚡ ADELANTAMIENTO · P${pEntry.rank}`, 'green', 1.4);
+        }
+        prevPlayerRank = pEntry.rank;
+      }
+    }
+
     // Race finish detection
     if (allowDrive && state.distance >= track.finishDistance && !finishSummaryShown) {
       finishSummaryShown = true;
@@ -583,11 +715,12 @@ function main() {
 
       const startedMidStage = spawnDist > 120;
       const isNewBest = !startedMidStage && ghost.finishRun(raceTimeMs, selectedCarId);
-      const standings = selectedMode === 'race' ? rivals.getStandings(state.distance) : [];
       const rank = standings.find((s) => s.isPlayer)?.rank || 1;
 
       const xpEarned = Math.round(
         180 +
+          flickCount * 35 +
+          apexCount * 20 +
           state.totalDriftScore * 0.015 +
           (selectedMode === 'race' ? (5 - rank) * 80 : 0) +
           (isNewBest ? 150 : 0)
@@ -607,14 +740,28 @@ function main() {
         rank,
         xpGained: xpEarned,
         startedMidStage,
+        flickCount,
+        apexCount,
+        damagePct: state.damagePct || 0,
+        rallyGroup: tunedSpec.rallyGroup,
       });
     }
 
-    const standings = selectedMode === 'race' ? rivals.getStandings(state.distance) : [];
     const gamertags =
       selectedMode === 'race'
         ? rivals.getProjectedGamertags(chaseCamera.camera, window.innerWidth, window.innerHeight, state.position)
         : [];
+    const ghostDeltaSec =
+      allowDrive && selectedMode === 'time' ? ghost.getDeltaAtDistance(state.distance, raceTimeMs) : null;
+    const ghostProgress =
+      selectedMode === 'time' && ghost.hasGhost() && allowDrive
+        ? ghost.currentDistance / Math.max(1, track.finishDistance)
+        : null;
+    const leadRival =
+      selectedMode === 'race' && rivals.rivals?.length
+        ? rivals.rivals.reduce((best, r) => (r.distance > (best?.distance ?? -1) ? r : best), null)
+        : null;
+    const rivalProgress = leadRival ? leadRival.distance / Math.max(1, track.finishDistance) : null;
 
     hudUI.update(state, {
       raceTimeMs,
@@ -627,6 +774,10 @@ function main() {
       rivalPts: selectedMode === 'race' ? rivals.getMapPoints() : [],
       heading: carPhysics.carHeading,
       dt,
+      ghostDeltaSec,
+      ghostProgress,
+      rivalProgress,
+      paceNote,
     });
 
     renderer.render(scene, chaseCamera.camera);
