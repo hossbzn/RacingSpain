@@ -237,10 +237,9 @@ export function createCarModel() {
 
   // Sistema de partículas low poly para humo de derrape (espacio mundial)
   const smokeGeom = new THREE.IcosahedronGeometry(0.28, 0);
-  const smokeMat = new THREE.MeshStandardMaterial({
+  const smokeMat = new THREE.MeshLambertMaterial({
     color: 0xeae5dc,
     flatShading: true,
-    roughness: 0.95,
     transparent: true,
     opacity: 0.65
   });
@@ -256,6 +255,7 @@ export function createCarModel() {
   }));
   let particleCursor = 0;
   let spawnAccum = 0;
+  let hasActiveParticles = false;
   const dummy = new THREE.Object3D();
 
   // Inicializar matrices fuera de pantalla
@@ -285,6 +285,7 @@ export function createCarModel() {
     p.life = 0.001;
     p.maxLife = 0.42 + Math.random() * 0.24;
     p.scale = 0.45 + Math.random() * 0.25;
+    hasActiveParticles = true;
   };
 
   function updateVisuals(state, dt) {
@@ -338,30 +339,35 @@ export function createCarModel() {
       spawnAccum = 0;
     }
 
-    for (let i = 0; i < PARTICLE_COUNT; i++) {
-      const p = particles[i];
-      if (p.life > 0) {
-        p.life += dt;
-        if (p.life >= p.maxLife) {
-          p.life = 0;
+    if (hasActiveParticles) {
+      let stillActive = 0;
+      for (let i = 0; i < PARTICLE_COUNT; i++) {
+        const p = particles[i];
+        if (p.life > 0) {
+          p.life += dt;
+          if (p.life >= p.maxLife) {
+            p.life = 0;
+            dummy.position.set(0, -100, 0);
+            dummy.scale.setScalar(0.001);
+          } else {
+            stillActive++;
+            const t = p.life / p.maxLife;
+            p.pos.addScaledVector(p.vel, dt);
+            const s = p.scale * (1 + t * 2.1) * (1 - t * 0.45);
+            dummy.position.copy(p.pos);
+            dummy.rotation.set(t * 2.2, t * 3.1, 0);
+            dummy.scale.setScalar(Math.max(0.01, s));
+          }
+        } else {
           dummy.position.set(0, -100, 0);
           dummy.scale.setScalar(0.001);
-        } else {
-          const t = p.life / p.maxLife;
-          p.pos.addScaledVector(p.vel, dt);
-          const s = p.scale * (1 + t * 2.1) * (1 - t * 0.45);
-          dummy.position.copy(p.pos);
-          dummy.rotation.set(t * 2.2, t * 3.1, 0);
-          dummy.scale.setScalar(Math.max(0.01, s));
         }
-      } else {
-        dummy.position.set(0, -100, 0);
-        dummy.scale.setScalar(0.001);
+        dummy.updateMatrix();
+        particleMesh.setMatrixAt(i, dummy.matrix);
       }
-      dummy.updateMatrix();
-      particleMesh.setMatrixAt(i, dummy.matrix);
+      particleMesh.instanceMatrix.needsUpdate = true;
+      hasActiveParticles = stillActive > 0;
     }
-    particleMesh.instanceMatrix.needsUpdate = true;
   }
 
   return {

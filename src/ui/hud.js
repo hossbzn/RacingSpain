@@ -151,6 +151,17 @@ export class HudManager {
   }
 
   reset() {
+    this._cache = {
+      speed: '0',
+      timer: '00:00.00',
+      progress: '0.0%',
+      distance: 0,
+      boost: '65.0%',
+      drifting: false,
+      boosting: false,
+      stageState: 'ready'
+    };
+
     this.refs.timerValue.textContent = '00:00.00';
     this.refs.bestValue.textContent = this.bestTimeMs
       ? `MEJOR ${formatTimeMs(this.bestTimeMs)}`
@@ -167,22 +178,53 @@ export class HudManager {
   }
 
   update(carState, elapsedMs, stageState) {
-    this.refs.speedValue.textContent = String(carState.speedKmh);
-    this.refs.timerValue.textContent = formatTimeMs(elapsedMs);
+    const cache = this._cache || (this._cache = {});
 
-    const pct = Math.max(0, Math.min(100, carState.progress * 100));
-    this.refs.progressFill.style.width = `${pct.toFixed(1)}%`;
+    const speedStr = String(carState.speedKmh);
+    if (speedStr !== cache.speed) {
+      cache.speed = speedStr;
+      this.refs.speedValue.textContent = speedStr;
+    }
 
-    const covered = Math.min(
-      Math.round(this.trackInfo.finishDistance),
-      Math.max(0, Math.round(carState.distance))
-    );
-    this.refs.distanceText.textContent = `${covered} / ${Math.round(this.trackInfo.finishDistance)} m`;
+    const timerStr = formatTimeMs(elapsedMs);
+    if (timerStr !== cache.timer) {
+      cache.timer = timerStr;
+      this.refs.timerValue.textContent = timerStr;
+    }
 
-    this.refs.boostFill.style.width = `${Math.max(0, Math.min(100, carState.boost)).toFixed(1)}%`;
-    this.refs.driftTag.classList.toggle('is-on', carState.isDrifting);
-    this.refs.nitroTag.classList.toggle('is-on', carState.isBoosting);
-    this.refs.startHint.classList.toggle('is-hidden', stageState !== 'ready');
+    const pctStr = `${Math.max(0, Math.min(100, carState.progress * 100)).toFixed(1)}%`;
+    if (pctStr !== cache.progress) {
+      cache.progress = pctStr;
+      this.refs.progressFill.style.width = pctStr;
+    }
+
+    const finishM = Math.round(this.trackInfo.finishDistance);
+    const covered = Math.min(finishM, Math.max(0, Math.round(carState.distance)));
+    if (covered !== cache.distance) {
+      cache.distance = covered;
+      this.refs.distanceText.textContent = `${covered} / ${finishM} m`;
+    }
+
+    const boostStr = `${Math.max(0, Math.min(100, carState.boost)).toFixed(1)}%`;
+    if (boostStr !== cache.boost) {
+      cache.boost = boostStr;
+      this.refs.boostFill.style.width = boostStr;
+    }
+
+    if (carState.isDrifting !== cache.drifting) {
+      cache.drifting = carState.isDrifting;
+      this.refs.driftTag.classList.toggle('is-on', carState.isDrifting);
+    }
+
+    if (carState.isBoosting !== cache.boosting) {
+      cache.boosting = carState.isBoosting;
+      this.refs.nitroTag.classList.toggle('is-on', carState.isBoosting);
+    }
+
+    if (stageState !== cache.stageState) {
+      cache.stageState = stageState;
+      this.refs.startHint.classList.toggle('is-hidden', stageState !== 'ready');
+    }
   }
 
   showFinish(elapsedMs, topSpeedKmh) {

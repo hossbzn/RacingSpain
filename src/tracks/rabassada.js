@@ -1,3 +1,5 @@
+import rabassadaPoints from './rabassada.json';
+
 export const rabassadaTrack = {
   id: 'rabassada',
   name: 'La Rabassada',
@@ -27,30 +29,6 @@ export const rabassadaTrack = {
     guardrail: 0xc2cbd4,
     guardrailPost: 0x5d6773
   },
-  // Puntos 3D (x, y, z) para CatmullRomCurve3 centrípeta (~835 m totales, ~800 m cronometrados)
-  points: [
-    { x: 0, y: 0.0, z: 0 },
-    { x: 0, y: 1.3, z: -34 },
-    { x: 10, y: 3.1, z: -68 },
-    { x: 32, y: 5.5, z: -99 },
-    { x: 40, y: 8.2, z: -134 },
-    { x: 21, y: 10.9, z: -168 },
-    { x: -14, y: 13.4, z: -196 },
-    { x: -41, y: 15.9, z: -225 },
-    { x: -47, y: 18.4, z: -257 },
-    { x: -25, y: 20.8, z: -286 },
-    { x: 11, y: 23.0, z: -308 },
-    { x: 43, y: 25.3, z: -330 },
-    { x: 52, y: 27.8, z: -361 },
-    { x: 31, y: 30.2, z: -392 },
-    { x: -4, y: 32.5, z: -418 },
-    { x: -35, y: 34.8, z: -445 },
-    { x: -46, y: 37.2, z: -475 },
-    { x: -29, y: 39.5, z: -506 },
-    { x: 2, y: 41.6, z: -533 },
-    { x: 24, y: 43.4, z: -562 },
-    { x: 21, y: 44.8, z: -594 },
-    { x: 4, y: 45.9, z: -632 },
-    { x: 0, y: 46.5, z: -668 }
-  ]
+  // Puntos 3D (x, y, z) reales de OSM (BP-1417, ~5.925 km, 466 puntos generados con scripts/osm-to-track.js)
+  points: rabassadaPoints
 };

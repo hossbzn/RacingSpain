@@ -37,6 +37,116 @@ function findNearestSample(samples, x, z) {
   return { sample: best, dist: Math.sqrt(bestDistSq) };
 }
 
+function findNearestSampleCoarse(samples, x, z) {
+  const step = 4;
+  let bestIdx = 0;
+  let bestDistSq = Infinity;
+  for (let i = 0; i < samples.length; i += step) {
+    const p = samples[i].point;
+    const dx = x - p.x;
+    const dz = z - p.z;
+    const dSq = dx * dx + dz * dz;
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      bestIdx = i;
+    }
+  }
+  const from = Math.max(0, bestIdx - step);
+  const to = Math.min(samples.length - 1, bestIdx + step);
+  for (let i = from; i <= to; i++) {
+    const p = samples[i].point;
+    const dx = x - p.x;
+    const dz = z - p.z;
+    const dSq = dx * dx + dz * dz;
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      bestIdx = i;
+    }
+  }
+  const lastIdx = samples.length - 1;
+  const lp = samples[lastIdx].point;
+  const ldx = x - lp.x;
+  const ldz = z - lp.z;
+  const ldSq = ldx * ldx + ldz * ldz;
+  if (ldSq < bestDistSq) {
+    bestDistSq = ldSq;
+    bestIdx = lastIdx;
+  }
+  return { sample: samples[bestIdx], dist: Math.sqrt(bestDistSq) };
+}
+
+function createSampleSpatialIndex(samples, cellSize = 45) {
+  const cells = new Map();
+  for (let i = 0; i < samples.length; i++) {
+    const p = samples[i].point;
+    const cx = Math.floor(p.x / cellSize);
+    const cz = Math.floor(p.z / cellSize);
+    const key = `${cx},${cz}`;
+    let bucket = cells.get(key);
+    if (!bucket) {
+      bucket = [];
+      cells.set(key, bucket);
+    }
+    bucket.push(i);
+  }
+
+  const maxExactSq = cellSize * cellSize;
+
+  const findNearest = (x, z) => {
+    const cx = Math.floor(x / cellSize);
+    const cz = Math.floor(z / cellSize);
+    let best = null;
+    let bestDistSq = Infinity;
+
+    for (let dxCell = -1; dxCell <= 1; dxCell++) {
+      for (let dzCell = -1; dzCell <= 1; dzCell++) {
+        const bucket = cells.get(`${cx + dxCell},${cz + dzCell}`);
+        if (!bucket) continue;
+        for (let k = 0; k < bucket.length; k++) {
+          const s = samples[bucket[k]];
+          const dx = x - s.point.x;
+          const dz = z - s.point.z;
+          const dSq = dx * dx + dz * dz;
+          if (dSq < bestDistSq) {
+            bestDistSq = dSq;
+            best = s;
+          }
+        }
+      }
+    }
+
+    if (best && bestDistSq <= maxExactSq) {
+      return { sample: best, dist: Math.sqrt(bestDistSq) };
+    }
+    return findNearestSampleCoarse(samples, x, z);
+  };
+
+  const isClearOfRoad = (x, z, radius) => {
+    const radiusSq = radius * radius;
+    const cx = Math.floor(x / cellSize);
+    const cz = Math.floor(z / cellSize);
+    const range = Math.max(1, Math.ceil(radius / cellSize));
+
+    for (let dxCell = -range; dxCell <= range; dxCell++) {
+      for (let dzCell = -range; dzCell <= range; dzCell++) {
+        const bucket = cells.get(`${cx + dxCell},${cz + dzCell}`);
+        if (!bucket) continue;
+        for (let k = 0; k < bucket.length; k++) {
+          const p = samples[bucket[k]].point;
+          const dx = x - p.x;
+          const dz = z - p.z;
+          if (dx * dx + dz * dz < radiusSq) {
+            return false;
+          }
+        }
+      }
+    }
+    return true;
+  };
+
+  return { findNearest, isClearOfRoad };
+}
+
 function createCanvasSignTexture(lines, bgColor, textColor, accentColor) {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
@@ -166,7 +276,7 @@ function buildColoredSegmentStrip(samples, innerOffset, outerOffset, heightOffse
   return geom;
 }
 
-function buildDashedCenterLine(samples, halfLineWidth, heightOffset) {
+function buildDashedCenterLine(samples, halfLineWidth, heightOffset, indexOffset = 0) {
   const positions = [];
 
   const pushTri = (a, b, c) => {
@@ -174,7 +284,7 @@ function buildDashedCenterLine(samples, halfLineWidth, heightOffset) {
   };
 
   for (let i = 0; i < samples.length - 1; i++) {
-    if (Math.floor(i / 2) % 2 !== 0) continue;
+    if (Math.floor((i + indexOffset) / 2) % 2 !== 0) continue;
 
     const s0 = samples[i];
     const s1 = samples[i + 1];
@@ -188,13 +298,15 @@ function buildDashedCenterLine(samples, halfLineWidth, heightOffset) {
     pushTri(b0, b1, a1);
   }
 
+  if (positions.length === 0) return null;
+
   const geom = new THREE.BufferGeometry();
   geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geom.computeVertexNormals();
   return geom;
 }
 
-function buildTerrainSide(samples, sideSign, startOffset, theme) {
+function buildTerrainSide(samples, sideSign, startOffset, theme, spatialIndex) {
   // Falda lateral acotada para acompañar las curvas sin cruzar otros tramos
   const bands = [
     { dist: 0.0, drop: -0.05 },
@@ -224,7 +336,7 @@ function buildTerrainSide(samples, sideSign, startOffset, theme) {
         p.y += band.drop + slopeBias + terrainNoise(p.x, p.z) * (0.45 + c * 0.38);
 
         // Evitar que una curva interior eleve terreno sobre otro segmento de la carretera
-        const nearest = findNearestSample(samples, p.x, p.z);
+        const nearest = spatialIndex.findNearest(p.x, p.z);
         if (nearest.dist < clearanceMargin) {
           p.y = Math.min(p.y, nearest.sample.point.y - 0.65);
         }
@@ -284,14 +396,27 @@ function buildTerrainSide(samples, sideSign, startOffset, theme) {
   return geom;
 }
 
-function buildValleyFloor(samples, clearanceRadius, theme) {
-  // Base continua low poly bajo todo el valle para evitar huecos en el horizonte
-  const segX = 28;
-  const segZ = 42;
-  const minX = -260;
-  const maxX = 260;
-  const minZ = -790;
-  const maxZ = 110;
+function buildValleyFloor(samples, clearanceRadius, theme, spatialIndex) {
+  // Base continua low poly bajo todo el valle adaptada a la extensión real del tramo
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (let i = 0; i < samples.length; i++) {
+    const p = samples[i].point;
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.z < minZ) minZ = p.z;
+    if (p.z > maxZ) maxZ = p.z;
+  }
+  const margin = 240;
+  minX -= margin;
+  maxX += margin;
+  minZ -= margin;
+  maxZ += margin;
+
+  const segX = Math.max(24, Math.min(44, Math.round((maxX - minX) / 55)));
+  const segZ = Math.max(24, Math.min(44, Math.round((maxZ - minZ) / 55)));
 
   const grid = [];
   for (let iz = 0; iz <= segZ; iz++) {
@@ -301,7 +426,7 @@ function buildValleyFloor(samples, clearanceRadius, theme) {
     for (let ix = 0; ix <= segX; ix++) {
       const tx = ix / segX;
       const x = THREE.MathUtils.lerp(minX, maxX, tx);
-      const nearest = findNearestSample(samples, x, z);
+      const nearest = spatialIndex.findNearest(x, z);
 
       // Mantener siempre por debajo de la carretera cercana
       const distOut = Math.max(0, nearest.dist - (clearanceRadius + 6));
@@ -348,21 +473,18 @@ function buildValleyFloor(samples, clearanceRadius, theme) {
   geom.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geom.computeVertexNormals();
 
-  const mat = new THREE.MeshStandardMaterial({
+  const mat = new THREE.MeshLambertMaterial({
     vertexColors: true,
-    flatShading: true,
-    roughness: 0.98
+    flatShading: true
   });
   const mesh = new THREE.Mesh(geom, mat);
-  mesh.receiveShadow = true;
+  mesh.receiveShadow = false;
+  mesh.castShadow = false;
   mesh.name = 'ValleyFloor';
   return mesh;
 }
 
-function buildGuardrails(samples, edgeOffset, theme) {
-  const group = new THREE.Group();
-  group.name = 'Guardrails';
-
+function buildGuardrailsIntoChunks(samples, edgeOffset, theme, chunks, chunkSamples) {
   const activeFlags = samples.map((s) => (Math.abs(s.curvature) > 0.011 ? Math.sign(s.curvature) : 0));
 
   for (let i = 1; i < activeFlags.length - 4; i++) {
@@ -396,161 +518,173 @@ function buildGuardrails(samples, edgeOffset, theme) {
     spans.push(current);
   }
 
-  const railPositions = [];
-  const railIndices = [];
-  const postMatrices = [];
-  const chevronMatrices = [];
+  const spansByChunk = Array.from({ length: chunks.length }, () => []);
+  for (const span of spans) {
+    const chunkIdx = Math.min(
+      chunks.length - 1,
+      Math.floor(((span.start + span.end) * 0.5) / chunkSamples)
+    );
+    spansByChunk[chunkIdx].push(span);
+    const chunk = chunks[chunkIdx];
+    chunk.userData.startDist = Math.min(chunk.userData.startDist, samples[span.start].distance);
+    chunk.userData.endDist = Math.max(chunk.userData.endDist, samples[span.end].distance);
+  }
+
+  const railMat = new THREE.MeshStandardMaterial({
+    color: theme.guardrail,
+    flatShading: true,
+    roughness: 0.45,
+    metalness: 0.45,
+    side: THREE.DoubleSide
+  });
+  const postGeom = new THREE.BoxGeometry(0.14, 0.78, 0.14);
+  const postMat = new THREE.MeshStandardMaterial({
+    color: theme.guardrailPost,
+    flatShading: true,
+    roughness: 0.65,
+    metalness: 0.35
+  });
+  const panelGeom = new THREE.BoxGeometry(0.55, 0.42, 0.08);
+  const panelMat = new THREE.MeshStandardMaterial({
+    color: 0xe6392e,
+    emissive: 0x3b0b07,
+    flatShading: true,
+    roughness: 0.4
+  });
+
   const dummy = new THREE.Object3D();
 
-  let vertexCursor = 0;
+  for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
+    const chunkSpans = spansByChunk[cIdx];
+    if (chunkSpans.length === 0) continue;
 
-  for (const span of spans) {
-    const railOffset = span.side * edgeOffset;
-    const spanLen = span.end - span.start + 1;
+    const chunk = chunks[cIdx];
+    const railPositions = [];
+    const railIndices = [];
+    const postMatrices = [];
+    const chevronMatrices = [];
+    let vertexCursor = 0;
 
-    for (let i = span.start; i <= span.end; i++) {
-      const s = samples[i];
-      const base = s.point.clone().addScaledVector(s.right, railOffset);
-      const inward = s.right.clone().multiplyScalar(-span.side);
+    for (const span of chunkSpans) {
+      const railOffset = span.side * edgeOffset;
+      const spanLen = span.end - span.start + 1;
 
-      const pBottom = base.clone().addScaledVector(s.up, 0.38).addScaledVector(inward, 0.08);
-      const pTop = base.clone().addScaledVector(s.up, 0.72).addScaledVector(inward, 0.08);
-      const pBack = base.clone().addScaledVector(s.up, 0.72).addScaledVector(inward, -0.06);
+      for (let i = span.start; i <= span.end; i++) {
+        const s = samples[i];
+        const base = s.point.clone().addScaledVector(s.right, railOffset);
+        const inward = s.right.clone().multiplyScalar(-span.side);
 
-      railPositions.push(
-        pBottom.x, pBottom.y, pBottom.z,
-        pTop.x, pTop.y, pTop.z,
-        pBack.x, pBack.y, pBack.z
-      );
+        const pBottom = base.clone().addScaledVector(s.up, 0.38).addScaledVector(inward, 0.08);
+        const pTop = base.clone().addScaledVector(s.up, 0.72).addScaledVector(inward, 0.08);
+        const pBack = base.clone().addScaledVector(s.up, 0.72).addScaledVector(inward, -0.06);
 
-      if (i < span.end) {
-        const a = vertexCursor + (i - span.start) * 3;
-        const b = a + 1;
-        const c = a + 2;
-        const d = a + 3;
-        const e = a + 4;
-        const f = a + 5;
+        railPositions.push(
+          pBottom.x, pBottom.y, pBottom.z,
+          pTop.x, pTop.y, pTop.z,
+          pBack.x, pBack.y, pBack.z
+        );
 
-        if (span.side > 0) {
-          // Cara interior (-right) y superior (+up)
-          railIndices.push(a, b, d, b, e, d);
-          railIndices.push(b, c, e, c, f, e);
-        } else {
-          // Cara interior (+right) y superior (+up)
-          railIndices.push(a, d, b, b, d, e);
-          railIndices.push(b, e, c, c, e, f);
+        if (i < span.end) {
+          const a = vertexCursor + (i - span.start) * 3;
+          const b = a + 1;
+          const c = a + 2;
+          const d = a + 3;
+          const e = a + 4;
+          const f = a + 5;
+
+          if (span.side > 0) {
+            railIndices.push(a, b, d, b, e, d);
+            railIndices.push(b, c, e, c, f, e);
+          } else {
+            railIndices.push(a, d, b, b, d, e);
+            railIndices.push(b, e, c, c, e, f);
+          }
+        }
+
+        if ((i - span.start) % 2 === 0) {
+          dummy.position.copy(base).addScaledVector(s.up, 0.36);
+          const yaw = Math.atan2(s.tangent.x, s.tangent.z);
+          dummy.rotation.set(0, yaw, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          postMatrices.push(dummy.matrix.clone());
+        }
+
+        if (Math.abs(s.curvature) > 0.021 && (i - span.start) % 4 === 0) {
+          dummy.position.copy(base).addScaledVector(s.up, 1.12).addScaledVector(inward, 0.04);
+          const yaw = Math.atan2(-s.tangent.x, -s.tangent.z);
+          dummy.rotation.set(0, yaw, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          chevronMatrices.push(dummy.matrix.clone());
         }
       }
 
-      if ((i - span.start) % 2 === 0) {
-        dummy.position.copy(base).addScaledVector(s.up, 0.36);
-        const yaw = Math.atan2(s.tangent.x, s.tangent.z);
-        dummy.rotation.set(0, yaw, 0);
-        dummy.scale.set(1, 1, 1);
-        dummy.updateMatrix();
-        postMatrices.push(dummy.matrix.clone());
-      }
-
-      if (Math.abs(s.curvature) > 0.021 && (i - span.start) % 4 === 0) {
-        dummy.position.copy(base).addScaledVector(s.up, 1.12).addScaledVector(inward, 0.04);
-        const yaw = Math.atan2(-s.tangent.x, -s.tangent.z);
-        dummy.rotation.set(0, yaw, 0);
-        dummy.scale.set(1, 1, 1);
-        dummy.updateMatrix();
-        chevronMatrices.push(dummy.matrix.clone());
-      }
+      vertexCursor += spanLen * 3;
     }
 
-    vertexCursor += spanLen * 3;
-  }
+    if (railPositions.length > 0) {
+      const railGeom = new THREE.BufferGeometry();
+      railGeom.setAttribute('position', new THREE.Float32BufferAttribute(railPositions, 3));
+      railGeom.setIndex(railIndices);
+      const nonIndexed = railGeom.toNonIndexed();
+      nonIndexed.computeVertexNormals();
+      const railMesh = new THREE.Mesh(nonIndexed, railMat);
+      railMesh.castShadow = false;
+      railMesh.receiveShadow = true;
+      chunk.add(railMesh);
+      chunk.userData.shadowCasters.push(railMesh);
+    }
 
-  if (railPositions.length > 0) {
-    const railGeom = new THREE.BufferGeometry();
-    railGeom.setAttribute('position', new THREE.Float32BufferAttribute(railPositions, 3));
-    railGeom.setIndex(railIndices);
-    const nonIndexed = railGeom.toNonIndexed();
-    nonIndexed.computeVertexNormals();
-    const railMat = new THREE.MeshStandardMaterial({
-      color: theme.guardrail,
-      flatShading: true,
-      roughness: 0.45,
-      metalness: 0.45,
-      side: THREE.DoubleSide
-    });
-    const railMesh = new THREE.Mesh(nonIndexed, railMat);
-    railMesh.castShadow = true;
-    railMesh.receiveShadow = true;
-    group.add(railMesh);
-  }
+    if (postMatrices.length > 0) {
+      const posts = new THREE.InstancedMesh(postGeom, postMat, postMatrices.length);
+      postMatrices.forEach((m, idx) => posts.setMatrixAt(idx, m));
+      posts.castShadow = false;
+      posts.receiveShadow = true;
+      chunk.add(posts);
+      chunk.userData.shadowCasters.push(posts);
+    }
 
-  if (postMatrices.length > 0) {
-    const postGeom = new THREE.BoxGeometry(0.14, 0.78, 0.14);
-    const postMat = new THREE.MeshStandardMaterial({
-      color: theme.guardrailPost,
-      flatShading: true,
-      roughness: 0.65,
-      metalness: 0.35
-    });
-    const posts = new THREE.InstancedMesh(postGeom, postMat, postMatrices.length);
-    postMatrices.forEach((m, idx) => posts.setMatrixAt(idx, m));
-    posts.castShadow = true;
-    posts.receiveShadow = true;
-    group.add(posts);
+    if (chevronMatrices.length > 0) {
+      const chevrons = new THREE.InstancedMesh(panelGeom, panelMat, chevronMatrices.length);
+      chevronMatrices.forEach((m, idx) => chevrons.setMatrixAt(idx, m));
+      chevrons.castShadow = false;
+      chunk.add(chevrons);
+    }
   }
-
-  if (chevronMatrices.length > 0) {
-    const panelGeom = new THREE.BoxGeometry(0.55, 0.42, 0.08);
-    const panelMat = new THREE.MeshStandardMaterial({
-      color: 0xe6392e,
-      emissive: 0x3b0b07,
-      flatShading: true,
-      roughness: 0.4
-    });
-    const chevrons = new THREE.InstancedMesh(panelGeom, panelMat, chevronMatrices.length);
-    chevronMatrices.forEach((m, idx) => chevrons.setMatrixAt(idx, m));
-    chevrons.castShadow = true;
-    group.add(chevrons);
-  }
-
-  return group;
 }
 
-function buildMediterraneanScenery(samples, clearanceRadius, theme) {
-  const group = new THREE.Group();
-  group.name = 'MediterraneanScenery';
+function buildMediterraneanScenery(samples, clearanceRadius, theme, spatialIndex, totalLength, chunks, chunkSamples) {
   const rand = mulberry32(1417);
 
-  const isClearOfRoad = (x, z, extraMargin = 0) => {
-    const minDistSq = (clearanceRadius + extraMargin) * (clearanceRadius + extraMargin);
-    for (let i = 0; i < samples.length; i += 2) {
-      const p = samples[i].point;
-      const dx = x - p.x;
-      const dz = z - p.z;
-      if (dx * dx + dz * dz < minDistSq) return false;
-    }
-    return true;
-  };
+  const treePlacementsByChunk = Array.from({ length: chunks.length }, () => []);
+  const rockPlacementsByChunk = Array.from({ length: chunks.length }, () => []);
+  let treeCount = 0;
+  let rockCount = 0;
 
-  const treePlacements = [];
-  const rockPlacements = [];
+  const stride = Math.max(1, Math.round(samples.length / 550));
+  const maxTrees = Math.max(260, Math.min(1100, Math.round(totalLength * 0.16)));
+  const maxRocks = Math.max(90, Math.min(350, Math.round(totalLength * 0.05)));
 
-  for (let i = 4; i < samples.length - 4; i++) {
+  for (let i = 4; i < samples.length - 4; i += stride) {
     const s = samples[i];
+    const chunkIdx = Math.min(chunks.length - 1, Math.floor(i / chunkSamples));
+
     for (let attempt = 0; attempt < 2; attempt++) {
       const side = rand() > 0.46 ? 1 : -1;
       const distOut = clearanceRadius + 4.0 + rand() * 30;
       const x = s.point.x + s.right.x * side * distOut + (rand() - 0.5) * 4;
       const z = s.point.z + s.right.z * side * distOut + (rand() - 0.5) * 4;
 
-      if (!isClearOfRoad(x, z, 2.8)) continue;
+      if (!spatialIndex.isClearOfRoad(x, z, clearanceRadius + 2.8)) continue;
 
-      const nearest = findNearestSample(samples, x, z);
+      const nearest = spatialIndex.findNearest(x, z);
       const slopeBias = side < 0 ? Math.min(2.0, distOut * 0.07) : -distOut * 0.05;
       const bandDrop = distOut < 11 ? 0.2 : distOut < 22 ? -0.9 : -4.5;
       const y = nearest.sample.point.y + bandDrop + slopeBias + terrainNoise(x, z) * 1.1;
 
-      if (rand() < 0.76 && treePlacements.length < 260) {
-        treePlacements.push({
+      if (rand() < 0.76 && treeCount < maxTrees) {
+        treePlacementsByChunk[chunkIdx].push({
           x,
           y,
           z,
@@ -558,8 +692,9 @@ function buildMediterraneanScenery(samples, clearanceRadius, theme) {
           rotY: rand() * Math.PI * 2,
           variant: rand() > 0.5 ? 1 : 0
         });
-      } else if (rockPlacements.length < 90) {
-        rockPlacements.push({
+        treeCount++;
+      } else if (rockCount < maxRocks) {
+        rockPlacementsByChunk[chunkIdx].push({
           x,
           y: y + 0.05,
           z,
@@ -569,101 +704,131 @@ function buildMediterraneanScenery(samples, clearanceRadius, theme) {
           rotY: rand() * Math.PI * 2,
           rotX: (rand() - 0.5) * 0.4
         });
+        rockCount++;
       }
     }
   }
 
-  if (treePlacements.length > 0) {
-    const trunkGeom = new THREE.CylinderGeometry(0.18, 0.3, 2.6, 5);
-    trunkGeom.translate(0, 1.0, 0);
-    const trunkMat = new THREE.MeshStandardMaterial({
-      color: theme.trunk,
-      flatShading: true,
-      roughness: 0.95
-    });
+  const trunkGeom = new THREE.CylinderGeometry(0.18, 0.3, 2.6, 5, 1, true);
+  trunkGeom.translate(0, 1.0, 0);
+  const trunkMat = new THREE.MeshLambertMaterial({
+    color: theme.trunk,
+    flatShading: true
+  });
 
-    const canopyLowerGeom = new THREE.ConeGeometry(1.75, 2.1, 6);
-    canopyLowerGeom.translate(0, 2.8, 0);
-    const canopyLowerMat = new THREE.MeshStandardMaterial({
-      color: theme.pineDark,
-      flatShading: true,
-      roughness: 0.88
-    });
+  const canopyLowerGeom = new THREE.ConeGeometry(1.75, 2.1, 5);
+  canopyLowerGeom.translate(0, 2.8, 0);
+  const canopyLowerMat = new THREE.MeshLambertMaterial({
+    color: theme.pineDark,
+    flatShading: true
+  });
 
-    const canopyTopGeom = new THREE.DodecahedronGeometry(1.45, 0);
-    canopyTopGeom.scale(1.25, 0.52, 1.25);
-    canopyTopGeom.translate(0, 3.85, 0);
-    const canopyTopMat = new THREE.MeshStandardMaterial({
-      color: theme.pineLight,
-      flatShading: true,
-      roughness: 0.85
-    });
+  const canopyTopGeom = new THREE.IcosahedronGeometry(1.45, 0);
+  canopyTopGeom.scale(1.25, 0.52, 1.25);
+  canopyTopGeom.translate(0, 3.85, 0);
+  const canopyTopMat = new THREE.MeshLambertMaterial({
+    color: theme.pineLight,
+    flatShading: true
+  });
 
-    const trunks = new THREE.InstancedMesh(trunkGeom, trunkMat, treePlacements.length);
-    const canopiesA = new THREE.InstancedMesh(canopyLowerGeom, canopyLowerMat, treePlacements.length);
-    const canopiesB = new THREE.InstancedMesh(canopyTopGeom, canopyTopMat, treePlacements.length);
+  const rockGeom = new THREE.OctahedronGeometry(0.95, 0);
+  const rockMat = new THREE.MeshLambertMaterial({
+    color: theme.rock,
+    flatShading: true
+  });
 
-    const dummy = new THREE.Object3D();
-    treePlacements.forEach((t, idx) => {
-      dummy.position.set(t.x, t.y - 0.4, t.z);
-      dummy.rotation.set(0, t.rotY, 0);
-      dummy.scale.set(t.scale, t.scale * (0.9 + t.variant * 0.18), t.scale);
-      dummy.updateMatrix();
-      trunks.setMatrixAt(idx, dummy.matrix);
-      canopiesA.setMatrixAt(idx, dummy.matrix);
-      canopiesB.setMatrixAt(idx, dummy.matrix);
-    });
+  const dummy = new THREE.Object3D();
 
-    trunks.castShadow = true;
-    canopiesA.castShadow = true;
-    canopiesB.castShadow = true;
-    canopiesA.receiveShadow = true;
-    canopiesB.receiveShadow = true;
+  for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
+    const chunk = chunks[cIdx];
+    const trees = treePlacementsByChunk[cIdx];
+    const rocksList = rockPlacementsByChunk[cIdx];
 
-    group.add(trunks, canopiesA, canopiesB);
-  }
+    if (trees.length > 0) {
+      const trunks = new THREE.InstancedMesh(trunkGeom, trunkMat, trees.length);
+      const canopiesA = new THREE.InstancedMesh(canopyLowerGeom, canopyLowerMat, trees.length);
+      const canopiesB = new THREE.InstancedMesh(canopyTopGeom, canopyTopMat, trees.length);
 
-  if (rockPlacements.length > 0) {
-    const rockGeom = new THREE.DodecahedronGeometry(0.95, 0);
-    const rockMat = new THREE.MeshStandardMaterial({
-      color: theme.rock,
-      flatShading: true,
-      roughness: 0.95
-    });
-    const rocks = new THREE.InstancedMesh(rockGeom, rockMat, rockPlacements.length);
-    const dummy = new THREE.Object3D();
-    rockPlacements.forEach((r, idx) => {
-      dummy.position.set(r.x, r.y, r.z);
-      dummy.rotation.set(r.rotX, r.rotY, 0);
-      dummy.scale.set(r.sx, r.sy, r.sz);
-      dummy.updateMatrix();
-      rocks.setMatrixAt(idx, dummy.matrix);
-    });
-    rocks.castShadow = true;
-    rocks.receiveShadow = true;
-    group.add(rocks);
+      trees.forEach((t, idx) => {
+        dummy.position.set(t.x, t.y - 0.4, t.z);
+        dummy.rotation.set(0, t.rotY, 0);
+        dummy.scale.set(t.scale, t.scale * (0.9 + t.variant * 0.18), t.scale);
+        dummy.updateMatrix();
+        trunks.setMatrixAt(idx, dummy.matrix);
+        canopiesA.setMatrixAt(idx, dummy.matrix);
+        canopiesB.setMatrixAt(idx, dummy.matrix);
+      });
+
+      trunks.castShadow = false;
+      trunks.receiveShadow = false;
+      canopiesA.castShadow = false;
+      canopiesB.castShadow = false;
+      canopiesA.receiveShadow = true;
+      canopiesB.receiveShadow = true;
+
+      chunk.add(trunks, canopiesA, canopiesB);
+      chunk.userData.shadowCasters.push(canopiesA, canopiesB);
+    }
+
+    if (rocksList.length > 0) {
+      const rocks = new THREE.InstancedMesh(rockGeom, rockMat, rocksList.length);
+      rocksList.forEach((r, idx) => {
+        dummy.position.set(r.x, r.y, r.z);
+        dummy.rotation.set(r.rotX, r.rotY, 0);
+        dummy.scale.set(r.sx, r.sy, r.sz);
+        dummy.updateMatrix();
+        rocks.setMatrixAt(idx, dummy.matrix);
+      });
+      rocks.castShadow = false;
+      rocks.receiveShadow = true;
+      chunk.add(rocks);
+    }
   }
 
   // Siluetas de montañas lejanas (Collserola / Montserrat) bien alejadas de la calzada
-  const mountainMat = new THREE.MeshStandardMaterial({
+  const distantMountains = new THREE.Group();
+  distantMountains.name = 'DistantMountains';
+  const mountainMat = new THREE.MeshLambertMaterial({
     color: 0x6f848f,
-    flatShading: true,
-    roughness: 1.0
+    flatShading: true
   });
-  const centerZ = samples[Math.floor(samples.length * 0.55)].point.z;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  let sumY = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const p = samples[i].point;
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.z < minZ) minZ = p.z;
+    if (p.z > maxZ) maxZ = p.z;
+    sumY += p.y;
+  }
+  const midX = (minX + maxX) * 0.5;
+  const midZ = (minZ + maxZ) * 0.5;
+  const avgY = sumY / samples.length;
+  const trackRadius = Math.hypot(maxX - minX, maxZ - minZ) * 0.5;
+
   for (let m = 0; m < 10; m++) {
     const angle = (m / 10) * Math.PI * 2 + 0.2;
-    const dist = 360 + (m % 3) * 65;
+    const dist = trackRadius + 280 + (m % 3) * 90;
     const height = 72 + (m % 4) * 24;
     const radius = 95 + (m % 3) * 30;
     const peakGeom = new THREE.ConeGeometry(radius, height, 5);
     const peak = new THREE.Mesh(peakGeom, mountainMat);
-    peak.position.set(Math.cos(angle) * dist, height * 0.22 - 8, centerZ + Math.sin(angle) * dist);
+    peak.position.set(
+      midX + Math.cos(angle) * dist,
+      avgY + height * 0.22 - 8,
+      midZ + Math.sin(angle) * dist
+    );
     peak.rotation.y = m * 0.7;
-    group.add(peak);
+    peak.castShadow = false;
+    peak.receiveShadow = false;
+    distantMountains.add(peak);
   }
 
-  return group;
+  return distantMountains;
 }
 
 function createGantry(sample, roadWidth, title, subtitle, isFinish) {
@@ -750,10 +915,11 @@ function createDistanceSign(sample, roadWidth, label) {
 export function buildTrack(trackData) {
   const controlPoints = trackData.points.map((p) => new THREE.Vector3(p.x, p.y, p.z));
   const curve = new THREE.CatmullRomCurve3(controlPoints, false, 'centripetal', 0.5);
+  curve.arcLengthDivisions = Math.max(400, controlPoints.length * 4);
   const totalLength = curve.getLength();
   const finishDistance = Math.max(100, totalLength - (trackData.finishRunoff ?? 35));
 
-  const sampleCount = 340;
+  const sampleCount = Math.max(340, Math.min(2000, Math.round(totalLength / 3.5)));
   const samples = [];
 
   for (let i = 0; i <= sampleCount; i++) {
@@ -806,97 +972,163 @@ export function buildTrack(trackData) {
   const theme = trackData.theme;
   const halfW = trackData.roadWidth * 0.5;
   const shoulderW = trackData.shoulderWidth;
+  const CHUNK_SAMPLES = 96;
+  const spatialIndex = createSampleSpatialIndex(samples, 45);
 
-  // 1. Calzada de asfalto
-  const asphaltGeom = buildRibbonGeometry(samples, -halfW, halfW, 0.02);
-  const asphaltMat = new THREE.MeshStandardMaterial({
+  // Materiales Lambert ligeros compartidos para toda la geometría low-poly estática
+  const asphaltMat = new THREE.MeshLambertMaterial({
     color: theme.asphalt,
-    flatShading: true,
-    roughness: 0.9,
-    metalness: 0.05
+    flatShading: true
   });
-  const asphaltMesh = new THREE.Mesh(asphaltGeom, asphaltMat);
-  asphaltMesh.receiveShadow = true;
-  group.add(asphaltMesh);
-
-  // 2. Líneas de borde y línea discontinua central
-  const markingMat = new THREE.MeshStandardMaterial({
+  const markingMat = new THREE.MeshLambertMaterial({
     color: theme.marking,
-    flatShading: true,
-    roughness: 0.8
+    flatShading: true
   });
-  const leftEdgeGeom = buildRibbonGeometry(samples, -halfW + 0.22, -halfW + 0.42, 0.042);
-  const rightEdgeGeom = buildRibbonGeometry(samples, halfW - 0.42, halfW - 0.22, 0.042);
-  const centerLineGeom = buildDashedCenterLine(samples, 0.12, 0.042);
+  const shoulderMat = new THREE.MeshLambertMaterial({
+    vertexColors: true,
+    flatShading: true
+  });
+  const terrainMat = new THREE.MeshLambertMaterial({
+    vertexColors: true,
+    flatShading: true
+  });
 
-  const leftEdge = new THREE.Mesh(leftEdgeGeom, markingMat);
-  const rightEdge = new THREE.Mesh(rightEdgeGeom, markingMat);
-  const centerLine = new THREE.Mesh(centerLineGeom, markingMat);
-  leftEdge.receiveShadow = true;
-  rightEdge.receiveShadow = true;
-  centerLine.receiveShadow = true;
-  group.add(leftEdge, rightEdge, centerLine);
-
-  // 3. Arcenes y bordillos rojo/blanco en curvas
   const colRed = new THREE.Color(theme.curbRed);
   const colWhite = new THREE.Color(theme.curbWhite);
   const colShoulder = new THREE.Color(theme.shoulder);
 
-  const shoulderMat = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    flatShading: true,
-    roughness: 0.88
-  });
+  // 1-4. Chunks de calzada, líneas, arcenes/bordillos y faldas laterales (~335 m por chunk)
+  const chunks = [];
+  for (let startIdx = 0; startIdx < samples.length - 1; startIdx += CHUNK_SAMPLES) {
+    const endIdx = Math.min(samples.length - 1, startIdx + CHUNK_SAMPLES);
+    const chunkSamples = samples.slice(startIdx, endIdx + 1);
 
-  const leftShoulderGeom = buildColoredSegmentStrip(
-    samples,
-    -halfW - shoulderW,
-    -halfW,
-    0.015,
-    (s, idx) => (Math.abs(s.curvature) > 0.013 ? (idx % 2 === 0 ? colRed : colWhite) : colShoulder)
-  );
-  const rightShoulderGeom = buildColoredSegmentStrip(
-    samples,
-    halfW,
-    halfW + shoulderW,
-    0.015,
-    (s, idx) => (Math.abs(s.curvature) > 0.013 ? (idx % 2 === 0 ? colRed : colWhite) : colShoulder)
-  );
+    const chunkGroup = new THREE.Group();
+    chunkGroup.name = `TrackChunk_${chunks.length}`;
+    chunkGroup.userData = {
+      startDist: samples[startIdx].distance,
+      endDist: samples[endIdx].distance,
+      shadowCasters: []
+    };
 
-  const leftShoulder = new THREE.Mesh(leftShoulderGeom, shoulderMat);
-  const rightShoulder = new THREE.Mesh(rightShoulderGeom, shoulderMat);
-  leftShoulder.receiveShadow = true;
-  rightShoulder.receiveShadow = true;
-  group.add(leftShoulder, rightShoulder);
+    const asphaltMesh = new THREE.Mesh(
+      buildRibbonGeometry(chunkSamples, -halfW, halfW, 0.02),
+      asphaltMat
+    );
+    asphaltMesh.receiveShadow = true;
+    chunkGroup.add(asphaltMesh);
 
-  // 4. Terreno low poly de Collserola a ambos lados + base del valle
-  const terrainMat = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    flatShading: true,
-    roughness: 0.96
-  });
-  const leftTerrain = new THREE.Mesh(
-    buildTerrainSide(samples, -1, halfW + shoulderW, theme),
-    terrainMat
-  );
-  const rightTerrain = new THREE.Mesh(
-    buildTerrainSide(samples, 1, halfW + shoulderW, theme),
-    terrainMat
-  );
-  leftTerrain.receiveShadow = true;
-  rightTerrain.receiveShadow = true;
-  group.add(leftTerrain, rightTerrain);
+    const leftEdge = new THREE.Mesh(
+      buildRibbonGeometry(chunkSamples, -halfW + 0.22, -halfW + 0.42, 0.042),
+      markingMat
+    );
+    const rightEdge = new THREE.Mesh(
+      buildRibbonGeometry(chunkSamples, halfW - 0.42, halfW - 0.22, 0.042),
+      markingMat
+    );
+    leftEdge.receiveShadow = true;
+    rightEdge.receiveShadow = true;
+    chunkGroup.add(leftEdge, rightEdge);
 
-  const valleyFloor = buildValleyFloor(samples, halfW + shoulderW, theme);
+    const centerLineGeom = buildDashedCenterLine(chunkSamples, 0.12, 0.042, startIdx);
+    if (centerLineGeom) {
+      const centerLine = new THREE.Mesh(centerLineGeom, markingMat);
+      centerLine.receiveShadow = true;
+      chunkGroup.add(centerLine);
+    }
+
+    const leftShoulder = new THREE.Mesh(
+      buildColoredSegmentStrip(
+        chunkSamples,
+        -halfW - shoulderW,
+        -halfW,
+        0.015,
+        (s, idx) =>
+          Math.abs(s.curvature) > 0.013
+            ? (startIdx + idx) % 2 === 0
+              ? colRed
+              : colWhite
+            : colShoulder
+      ),
+      shoulderMat
+    );
+    const rightShoulder = new THREE.Mesh(
+      buildColoredSegmentStrip(
+        chunkSamples,
+        halfW,
+        halfW + shoulderW,
+        0.015,
+        (s, idx) =>
+          Math.abs(s.curvature) > 0.013
+            ? (startIdx + idx) % 2 === 0
+              ? colRed
+              : colWhite
+            : colShoulder
+      ),
+      shoulderMat
+    );
+    leftShoulder.receiveShadow = true;
+    rightShoulder.receiveShadow = true;
+    chunkGroup.add(leftShoulder, rightShoulder);
+
+    const leftTerrain = new THREE.Mesh(
+      buildTerrainSide(chunkSamples, -1, halfW + shoulderW, theme, spatialIndex),
+      terrainMat
+    );
+    const rightTerrain = new THREE.Mesh(
+      buildTerrainSide(chunkSamples, 1, halfW + shoulderW, theme, spatialIndex),
+      terrainMat
+    );
+    leftTerrain.receiveShadow = true;
+    rightTerrain.receiveShadow = true;
+    chunkGroup.add(leftTerrain, rightTerrain);
+
+    chunks.push(chunkGroup);
+    group.add(chunkGroup);
+  }
+
+  const valleyFloor = buildValleyFloor(samples, halfW + shoulderW, theme, spatialIndex);
   group.add(valleyFloor);
 
-  // 5. Quitamiedos en curvas exteriores
-  const guardrails = buildGuardrails(samples, halfW + shoulderW + 0.25, theme);
-  group.add(guardrails);
+  // 5. Quitamiedos en curvas exteriores agrupados por chunk
+  buildGuardrailsIntoChunks(samples, halfW + shoulderW + 0.25, theme, chunks, CHUNK_SAMPLES);
 
-  // 6. Pinar mediterráneo, rocas y horizonte
-  const scenery = buildMediterraneanScenery(samples, halfW + shoulderW, theme);
-  group.add(scenery);
+  // 6. Pinar mediterráneo y rocas por chunk + montañas lejanas
+  const distantMountains = buildMediterraneanScenery(
+    samples,
+    halfW + shoulderW,
+    theme,
+    spatialIndex,
+    totalLength,
+    chunks,
+    CHUNK_SAMPLES
+  );
+  group.add(distantMountains);
+
+  let lastVisBucket = -1;
+  const updateVisibility = (carDistance) => {
+    const bucket = Math.floor(carDistance / 15);
+    if (bucket === lastVisBucket) return;
+    lastVisBucket = bucket;
+
+    const minVisible = carDistance - 110;
+    const maxVisible = carDistance + 450;
+    const minShadow = carDistance - 65;
+    const maxShadow = carDistance + 70;
+
+    for (let i = 0; i < chunks.length; i++) {
+      const chunk = chunks[i];
+      const { startDist, endDist, shadowCasters } = chunk.userData;
+      const isVisible = endDist >= minVisible && startDist <= maxVisible;
+      chunk.visible = isVisible;
+
+      const castsShadow = isVisible && endDist >= minShadow && startDist <= maxShadow;
+      for (let j = 0; j < shadowCasters.length; j++) {
+        shadowCasters[j].castShadow = castsShadow;
+      }
+    }
+  };
+  updateVisibility(0);
 
   // Helper de muestreo por distancia
   const sampleAtDistance = (dist) => {
@@ -927,13 +1159,34 @@ export function buildTrack(trackData) {
   };
 
   // 7. Arcos de salida (delante de la parrilla para enmarcar el horizonte) y meta
-  group.add(createGantry(sampleAtDistance(16), trackData.roadWidth, 'BP-1417', 'LA RABASSADA · SALIDA', false));
-  group.add(createGantry(sampleAtDistance(finishDistance), trackData.roadWidth, 'META', 'COLLSEROLA · 800 M', true));
+  const finishLabel =
+    finishDistance >= 1000
+      ? `${(finishDistance / 1000).toFixed(1)} KM`
+      : `${Math.round(finishDistance)} M`;
+  group.add(
+    createGantry(
+      sampleAtDistance(16),
+      trackData.roadWidth,
+      trackData.code || 'BP-1417',
+      `${(trackData.name || 'LA RABASSADA').toUpperCase()} · SALIDA`,
+      false
+    )
+  );
+  group.add(
+    createGantry(
+      sampleAtDistance(finishDistance),
+      trackData.roadWidth,
+      'META',
+      `COLLSEROLA · ${finishLabel}`,
+      true
+    )
+  );
 
-  [500, 300, 100].forEach((remaining) => {
+  [3000, 2000, 1000, 500, 300, 100].forEach((remaining) => {
     const markerDist = finishDistance - remaining;
     if (markerDist > 30) {
-      group.add(createDistanceSign(sampleAtDistance(markerDist), trackData.roadWidth, `${remaining} m`));
+      const label = remaining >= 1000 ? `${remaining / 1000} km` : `${remaining} m`;
+      group.add(createDistanceSign(sampleAtDistance(markerDist), trackData.roadWidth, label));
     }
   });
 
@@ -1014,6 +1267,7 @@ export function buildTrack(trackData) {
     roadWidth: trackData.roadWidth,
     shoulderWidth: trackData.shoulderWidth,
     projectPoint,
-    sampleAtDistance
+    sampleAtDistance,
+    updateVisibility
   };
 }

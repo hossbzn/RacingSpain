@@ -53,13 +53,13 @@ function bootstrap() {
     antialias: true,
     powerPreference: 'high-performance'
   });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   appRoot.appendChild(renderer.domElement);
 
   // Iluminación solar cálida de tarde en Collserola
@@ -68,10 +68,10 @@ function bootstrap() {
 
   const sunLight = new THREE.DirectionalLight(0xfff2d6, 1.85);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(1024, 1024);
+  sunLight.shadow.mapSize.set(512, 512);
   sunLight.shadow.camera.near = 10;
-  sunLight.shadow.camera.far = 220;
-  const shadowHalfExtent = 58;
+  sunLight.shadow.camera.far = 190;
+  const shadowHalfExtent = 46;
   sunLight.shadow.camera.left = -shadowHalfExtent;
   sunLight.shadow.camera.right = shadowHalfExtent;
   sunLight.shadow.camera.top = shadowHalfExtent;
@@ -117,8 +117,10 @@ function bootstrap() {
     carModel.root.quaternion.copy(carPhysics.quaternion);
     carModel.updateVisuals(carPhysics.getState(), dt);
 
+    track.updateVisibility(carPhysics.projection ? carPhysics.projection.distance : 0);
+
     // Mantener el sol y la cúpula celeste centrados alrededor del coche
-    skyDome.position.set(carPhysics.position.x, 0, carPhysics.position.z);
+    skyDome.position.copy(carPhysics.position);
     sunLight.position.set(
       carPhysics.position.x + 55,
       carPhysics.position.y + 85,
