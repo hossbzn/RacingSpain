@@ -28,6 +28,29 @@ import { ControlsManager } from './ui/controls.js';
 import { GarageUI, createStudioTurntable } from './ui/garage.js';
 import { HudManager } from './ui/hud.js';
 
+import { ClipStudioController } from './social/clipStudio.js';
+import {
+  captureWebglSnapshot,
+  copyToClipboard,
+  generateShareCardBlob,
+  shareOrDownloadCard,
+} from './social/shareCard.js';
+import {
+  PUBLIC_GAME_URL,
+  buildLocalLeaderboard,
+  buildViralShareText,
+  decodeChallengeFromUrl,
+  encodeChallengeLink,
+  evaluateRunBadges,
+  formatTimeStr,
+  getDailyChallenge,
+  loadDriverProfile,
+  recordDailyCompletion,
+  sanitizeDriverName,
+  saveDriverProfile,
+  updatePersonalCarBest,
+} from './social/viralChallenge.js';
+
 const XP_STORAGE_KEY = 'racingspain_driver_xp_v1';
 
 function loadXp() {
@@ -181,13 +204,45 @@ function main() {
     }
   }
 
-  // 4) State
+  // 4) State, Profile, Daily Challenge & URL 1v1 Duel
+  let driverProfile = loadDriverProfile();
+  const dailyChallenge = getDailyChallenge();
+  let incomingChallenge = decodeChallengeFromUrl(
+    window.location.search,
+    window.location.hash,
+    track.finishDistance
+  );
+  if (incomingChallenge) {
+    ghost.setExternalGhost(incomingChallenge);
+  }
+
   let selectedCarId =
-    urlOpts.car && CAR_CATALOG.some((c) => c.id === urlOpts.car) ? urlOpts.car : DEFAULT_CAR_ID;
+    urlOpts.car && CAR_CATALOG.some((c) => c.id === urlOpts.car)
+      ? urlOpts.car
+      : incomingChallenge?.carId || DEFAULT_CAR_ID;
+
+  if (!urlOpts.tod && incomingChallenge?.weather) {
+    atmosphere.setPreset(incomingChallenge.weather);
+  }
+
   let selectedCustom = loadCarCustomization(selectedCarId);
   let tunedSpec = computeTunedSpec(getCarSpecById(selectedCarId), selectedCustom);
 
-  let selectedMode = ['time', 'race', 'drift'].includes(urlOpts.mode) ? urlOpts.mode : 'time';
+  let selectedMode = ['time', 'race', 'drift', 'daily'].includes(urlOpts.mode)
+    ? urlOpts.mode
+    : incomingChallenge
+      ? incomingChallenge.dayNumber > 0 && incomingChallenge.dayNumber === dailyChallenge.dayNumber
+        ? 'daily'
+        : 'time'
+      : 'time';
+
+  if (selectedMode === 'daily' && !urlOpts.car) {
+    selectedCarId = dailyChallenge.carId;
+    selectedCustom = loadCarCustomization(selectedCarId);
+    tunedSpec = computeTunedSpec(getCarSpecById(selectedCarId), selectedCustom);
+    if (!urlOpts.tod) atmosphere.setPreset(dailyChallenge.weather);
+  }
+
   let spawnDist =
     urlOpts.dist !== null
       ? THREE.MathUtils.clamp(urlOpts.dist, 5, track.finishDistance - 40)
@@ -208,6 +263,7 @@ function main() {
   let raceTimeMs = 0;
   let currentSector = 1;
   let lastSectorBoundaryMs = 0;
+  let sectorColorsArr = [];
   let sectorBestMs = {};
   let trapBestKmh = {};
   let triggeredTraps = new Set();
@@ -221,6 +277,9 @@ function main() {
   let slipstreamToastCooldown = 0;
   let clockElapsed = 0;
   let finishSummaryShown = false;
+  let photoPaused = false;
+  let cleanHud = false;
+  let lastFinishSummary = null;
 
   function mountCarModel() {
     if (carModel) {
@@ -229,6 +288,7 @@ function main() {
       carModel.dispose();
     }
     carModel = createCarModel(tunedSpec, tunedSpec.custom);
+    carModel.setLicensePlate(driverProfile.plate);
     scene.add(carModel.root);
     scene.add(carModel.particleMesh);
     audio.setEngineLayout(tunedSpec.engineLayout);
@@ -249,11 +309,63 @@ function main() {
 
     garageUI.setVisible(inGarage);
     hudUI.setVisible(!inGarage);
-    controls.setEnabled(!inGarage && (appPhase === 'playing' || appPhase === 'countdown'));
+    controls.setEnabled(!inGarage && !photoPaused && (appPhase === 'playing' || appPhase === 'countdown'));
+  }
+
+  function computeRunMedal({ mode, totalTimeMs, driftScore, rank, damagePct, startedMidStage }) {
+    if (mode === 'drift') {
+      if (driftScore >= 24000) return { label: '👑 MAESTRO ARRABASSADA', cls: 'master', stars: 3 };
+      if (driftScore >= 14000) return { label: '🥇 ORO RALLY', cls: 'gold', stars: 3 };
+      if (driftScore >= 7000) return { label: '🥈 PLATA RALLY', cls: 'silver', stars: 2 };
+      return { label: '🥉 BRONCE RALLY', cls: 'bronze', stars: 1 };
+    }
+    if (mode === 'race') {
+      if (rank === 1 && damagePct < 15) return { label: '👑 MAESTRO ARRABASSADA', cls: 'master', stars: 3 };
+      if (rank === 1) return { label: '🥇 ORO RALLY', cls: 'gold', stars: 3 };
+      if (rank === 2) return { label: '🥈 PLATA RALLY', cls: 'silver', stars: 2 };
+      return { label: '🥉 BRONCE RALLY', cls: 'bronze', stars: 1 };
+    }
+    if (mode === 'daily') {
+      if (!startedMidStage && totalTimeMs <= dailyChallenge.goldMs * 0.96)
+        return { label: '👑 MAESTRO ARRABASSADA', cls: 'master', stars: 3 };
+      if (totalTimeMs <= dailyChallenge.goldMs) return { label: '🥇 ORO DIARIO', cls: 'gold', stars: 3 };
+      if (totalTimeMs <= dailyChallenge.silverMs) return { label: '🥈 PLATA DIARIO', cls: 'silver', stars: 2 };
+      return { label: '🥉 BRONCE DIARIO', cls: 'bronze', stars: 1 };
+    }
+    if (!startedMidStage && totalTimeMs < 132000)
+      return { label: '👑 MAESTRO ARRABASSADA', cls: 'master', stars: 3 };
+    if (totalTimeMs < 148000) return { label: '🥇 ORO RALLY', cls: 'gold', stars: 3 };
+    if (totalTimeMs < 175000) return { label: '🥈 PLATA RALLY', cls: 'silver', stars: 2 };
+    return { label: '🥉 BRONCE RALLY', cls: 'bronze', stars: 1 };
+  }
+
+  function buildCurrentShareUrl(summary) {
+    if (!summary) return PUBLIC_GAME_URL;
+    return encodeChallengeLink({
+      driverName: driverProfile.name,
+      carId: summary.carId || selectedCarId,
+      weather: summary.weather || atmosphere.getState().id,
+      mode: summary.mode || selectedMode,
+      timeMs: summary.totalTimeMs || 140000,
+      driftScore: summary.driftScore || 0,
+      topSpeedKmh: summary.topSpeedKmh || 0,
+      radarKmh: summary.speedTrapKmh || 0,
+      sectorColors: summary.sectorColors || 'GGG',
+      dayNumber: summary.dailyInfo?.isDaily ? dailyChallenge.dayNumber : 0,
+      ghostSamples: ghost.getLastRunSamples(),
+      finishDistance: track.finishDistance,
+      baseUrl: PUBLIC_GAME_URL,
+    });
   }
 
   function enterGarage() {
     appPhase = 'garage';
+    photoPaused = false;
+    cleanHud = false;
+    lastFinishSummary = null;
+    clipStudio.resetAll();
+    hudUI.el.classList.remove('is-clean-hud', 'is-photo-mode');
+    controls.touchContainer.classList.remove('is-clean-hud');
     hudUI.hideFinish();
     carModel.clearParticles();
     skidmarks.clear();
@@ -270,6 +382,12 @@ function main() {
       xp: driverXp,
       bestTimeText: hudTimeOrDash(ghost.getBestTimeMs()),
       muted: audio.isMuted(),
+      driverName: driverProfile.name,
+      dailyChallenge,
+      dailyStreak: driverProfile.dailyStreak,
+      dailyBestMs: driverProfile.dailyRecords?.[dailyChallenge.dateKey]?.bestMs || null,
+      incomingChallenge,
+      shareNotice: '',
     });
   }
 
@@ -286,6 +404,12 @@ function main() {
     track.resetProps();
     skidmarks.clear();
     carModel.clearParticles();
+    photoPaused = false;
+    cleanHud = false;
+    lastFinishSummary = null;
+    clipStudio.resetAll();
+    hudUI.el.classList.remove('is-clean-hud', 'is-photo-mode');
+    controls.touchContainer.classList.remove('is-clean-hud');
 
     const startLane = selectedMode === 'race' ? -2.0 : 0;
     carPhysics.reset(spawnDist, startLane);
@@ -294,9 +418,9 @@ function main() {
     raceTimeMs = 0;
     currentSector = 1;
     lastSectorBoundaryMs = 0;
+    sectorColorsArr = [];
     triggeredTraps = new Set();
     triggeredPois = new Set();
-    // Pre-mark POIs clearly behind spawnDist so they don't retroactively pop immediately
     for (const poi of track.data.pois || []) {
       if (poi.distance < spawnDist - 30) triggeredPois.add(poi.id);
     }
@@ -317,7 +441,6 @@ function main() {
 
     applyVisibilityForPhase();
 
-    // Sync car transform immediately & place camera cleanly
     const state = carPhysics.getState();
     carModel.updateVisuals(state, controls.getInput(), 0.016, atmosphere.getState());
     if (urlOpts.look === 'bcn') {
@@ -325,7 +448,6 @@ function main() {
       const targetVec = sagrada ? new THREE.Vector3(sagrada.x, sagrada.y + 45, sagrada.z) : new THREE.Vector3(2600, 40, 2100);
       chaseCamera.orbitMode = true;
       chaseCamera.pointAtWorldTarget(state.position, targetVec, 7.2, 0.09);
-      // Force immediate camera snap to look over Mirador toward Barcelona
       const horizR = Math.cos(chaseCamera.orbitPitch) * chaseCamera.orbitDist;
       const offsetY = Math.sin(chaseCamera.orbitPitch) * chaseCamera.orbitDist + 1.45;
       chaseCamera.currentPos.set(
@@ -346,9 +468,67 @@ function main() {
     hudUI.setWeatherInfo(atmosphere.getState());
     hudUI.setCameraInfo(chaseCamera.mode, chaseCamera.orbitMode);
     hudUI.setAudioMuted(audio.isMuted());
-    hudUI.reset({ mode: selectedMode, bestTimeMs: ghost.getBestTimeMs(), xp: driverXp });
+    const activeBestMs =
+      selectedMode === 'daily'
+        ? driverProfile.dailyRecords?.[dailyChallenge.dateKey]?.bestMs || dailyChallenge.goldMs
+        : incomingChallenge?.timeMs || ghost.getBestTimeMs();
+    hudUI.reset({ mode: selectedMode, bestTimeMs: activeBestMs, xp: driverXp });
     hudUI.setCountdown(skipCountdown ? null : '3');
+    if (incomingChallenge && (selectedMode === 'time' || selectedMode === 'daily')) {
+      hudUI.showSkillToast(
+        `⚔️ DUELO VS ${incomingChallenge.driverName} (${formatTimeStr(incomingChallenge.timeMs)})`,
+        'gold',
+        2.6
+      );
+    }
   }
+
+  function applyDailySetup() {
+    selectedMode = 'daily';
+    selectedCarId = dailyChallenge.carId;
+    selectedCustom = loadCarCustomization(selectedCarId);
+    tunedSpec = computeTunedSpec(getCarSpecById(selectedCarId), selectedCustom);
+    mountCarModel();
+    carPhysics.setCarSpec(tunedSpec);
+    applyVisibilityForPhase();
+    carModel.root.position.copy(turntable.carAnchor);
+    atmosphere.setPreset(dailyChallenge.weather);
+    spawnDist = rabassadaTrack.spawnPresets[0].distance;
+  }
+
+  function togglePhotoMode() {
+    if (appPhase !== 'playing') return;
+    photoPaused = !photoPaused;
+    if (photoPaused) {
+      chaseCamera.toggleOrbitMode(carPhysics.getState());
+      chaseCamera.orbitDist = 7.0;
+    } else {
+      chaseCamera.orbitMode = false;
+      cleanHud = false;
+      hudUI.el.classList.remove('is-clean-hud');
+      controls.touchContainer.classList.remove('is-clean-hud');
+    }
+    hudUI.el.classList.toggle('is-photo-mode', photoPaused);
+    clipStudio.setPhotoActive(photoPaused);
+    clipStudio.setCleanHud(cleanHud);
+    hudUI.setCameraInfo(chaseCamera.mode, chaseCamera.orbitMode);
+    controls.setEnabled(!photoPaused && appPhase === 'playing');
+  }
+
+  function toggleCleanHud() {
+    if (appPhase !== 'playing') return;
+    cleanHud = !cleanHud;
+    hudUI.el.classList.toggle('is-clean-hud', cleanHud);
+    controls.touchContainer.classList.toggle('is-clean-hud', cleanHud);
+    clipStudio.setCleanHud(cleanHud);
+  }
+
+  const clipStudio = new ClipStudioController(root, {
+    onToggleCleanHud: () => toggleCleanHud(),
+    onSnapPhoto: () => clipStudio.snapPhoto(renderer, () => renderFrame(atmosphere.getState().bloomStrength)),
+    onToggleRecord: () => clipStudio.toggleRecording(renderer.domElement),
+    onClosePhotoMode: () => togglePhotoMode(),
+  });
 
   // 5) Build UI Controllers
   const garageUI = new GarageUI(root, {
@@ -381,12 +561,53 @@ function main() {
       garageUI.updateState({ weather: st.id });
     },
     onModeChange: (mode) => {
-      selectedMode = mode;
-      garageUI.updateState({ mode });
+      if (mode === 'daily') {
+        applyDailySetup();
+        garageUI.updateState({
+          mode: selectedMode,
+          carId: selectedCarId,
+          tunedSpec,
+          weather: atmosphere.getState().id,
+          spawnDist,
+        });
+      } else {
+        selectedMode = mode;
+        garageUI.updateState({ mode });
+      }
     },
     onStartPresetChange: (dist) => {
       spawnDist = dist;
       garageUI.updateState({ spawnDist });
+    },
+    onChangeDriverName: (rawName) => {
+      driverProfile = saveDriverProfile({ ...driverProfile, name: sanitizeDriverName(rawName) });
+      carModel?.setLicensePlate(driverProfile.plate);
+    },
+    onAcceptChallenge: () => {
+      if (!incomingChallenge) return;
+      selectedCarId = incomingChallenge.carId;
+      selectedCustom = loadCarCustomization(selectedCarId);
+      tunedSpec = computeTunedSpec(getCarSpecById(selectedCarId), selectedCustom);
+      mountCarModel();
+      carPhysics.setCarSpec(tunedSpec);
+      atmosphere.setPreset(incomingChallenge.weather);
+      selectedMode = incomingChallenge.dayNumber > 0 && incomingChallenge.dayNumber === dailyChallenge.dayNumber ? 'daily' : 'time';
+      spawnDist = rabassadaTrack.spawnPresets[0].distance;
+      audio.unlock();
+      startStageRun(false);
+    },
+    onDismissChallenge: () => {
+      incomingChallenge = null;
+      ghost.clearExternalGhost();
+      garageUI.updateState({ incomingChallenge: null });
+    },
+    onShareGameLink: async () => {
+      const text = `🏁 Juega gratis en navegador a La Arrabassada (BP-1417, Barcelona) con coches míticos de los 90:\n${PUBLIC_GAME_URL}`;
+      await copyToClipboard(text);
+      garageUI.updateState({ shareNotice: '✅ ¡Copiado!' });
+      setTimeout(() => {
+        if (appPhase === 'garage') garageUI.updateState({ shareNotice: '' });
+      }, 2200);
     },
     onToggleMute: () => {
       audio.unlock();
@@ -413,6 +634,7 @@ function main() {
       const on = chaseCamera.toggleOrbitMode(carPhysics.getState());
       hudUI.setCameraInfo(chaseCamera.mode, on);
     },
+    onTogglePhotoMode: () => togglePhotoMode(),
     onToggleMute: () => {
       audio.unlock();
       const m = audio.toggleMute();
@@ -428,12 +650,66 @@ function main() {
     onToggleTouch: () => {
       controls.setTouchVisible(!controls.touchVisible);
     },
+    onShareChallenge: async () => {
+      if (!lastFinishSummary) return;
+      const url = lastFinishSummary.shareUrl || buildCurrentShareUrl(lastFinishSummary);
+      const text = buildViralShareText(lastFinishSummary, url);
+      if (typeof navigator !== 'undefined' && navigator.share) {
+        try {
+          await navigator.share({
+            title: "Reto 1v1 · L'Arrabassada (BP-1417)",
+            text,
+            url,
+          });
+          hudUI.showShareFeedback('⚔️ ¡Reto compartido! Que intenten batir tu fantasma.');
+          return;
+        } catch (err) {
+          if (err?.name === 'AbortError') return;
+        }
+      }
+      await copyToClipboard(text);
+      hudUI.showShareFeedback('✅ Enlace de reto 1v1 copiado — ¡pégalo en WhatsApp o X!');
+    },
+    onDownloadStoryCard: async () => {
+      if (!lastFinishSummary) return;
+      hudUI.showShareFeedback('⏳ Generando tarjeta 9:16...');
+      const url = lastFinishSummary.shareUrl || buildCurrentShareUrl(lastFinishSummary);
+      const { blob } = await generateShareCardBlob({
+        format: 'story',
+        snapshotDataUrl: lastFinishSummary.snapshotDataUrl,
+        runSummary: lastFinishSummary,
+        trackPoints: rabassadaTrack.controlPoints,
+        driverName: driverProfile.name,
+        shareUrl: url,
+      });
+      const res = await shareOrDownloadCard({
+        blob,
+        filename: `arrabassada_story_${Date.now()}.png`,
+        title: "Mi crono en L'Arrabassada · Racing Spain",
+        text: buildViralShareText(lastFinishSummary, url),
+        url,
+      });
+      hudUI.showShareFeedback(
+        res.method === 'webshare'
+          ? '📲 Tarjeta compartida lista para Stories/Reels'
+          : '📲 Tarjeta Story 9:16 descargada y reto copiado'
+      );
+    },
+    onCopyResultText: async () => {
+      if (!lastFinishSummary) return;
+      const url = lastFinishSummary.shareUrl || buildCurrentShareUrl(lastFinishSummary);
+      const text = buildViralShareText(lastFinishSummary, url);
+      await copyToClipboard(text);
+      hudUI.showShareFeedback('📋 Resumen estilo Wordle + enlace copiado');
+    },
   });
 
   const controls = new ControlsManager(root, {
     onToggleEsp: () => carPhysics.toggleEsp(),
     onCycleCamera: () => hudUI.setCameraInfo(chaseCamera.cycleMode(), chaseCamera.orbitMode),
     onToggleOrbit: () => hudUI.setCameraInfo(chaseCamera.mode, chaseCamera.toggleOrbitMode(carPhysics.getState())),
+    onTogglePhotoMode: () => togglePhotoMode(),
+    onToggleCleanHud: () => toggleCleanHud(),
     onCycleWeather: () => hudUI.setWeatherInfo(atmosphere.cyclePreset()),
     onRestart: () => startStageRun(false),
     onToggleMute: () => {
@@ -500,6 +776,12 @@ function main() {
     xp: driverXp,
     bestTimeText: hudTimeOrDash(ghost.getBestTimeMs()),
     muted: audio.isMuted(),
+    driverName: driverProfile.name,
+    dailyChallenge,
+    dailyStreak: driverProfile.dailyStreak,
+    dailyBestMs: driverProfile.dailyRecords?.[dailyChallenge.dateKey]?.bestMs || null,
+    incomingChallenge,
+    shareNotice: '',
   });
   if (urlOpts.autoplay) {
     startStageRun(true);
@@ -507,7 +789,97 @@ function main() {
     enterGarage();
   }
 
-  // Expose telemetry hook for verification / debugging
+  function finalizeRunSummary(params) {
+    const {
+      totalTimeMs,
+      isNewBest,
+      bestTimeMs,
+      driftScore,
+      topSpeedKmh,
+      speedTrapKmh,
+      rank,
+      startedMidStage,
+      snapshotDataUrl,
+      sectorColors,
+      modeOverride,
+    } = params;
+
+    const effMode = modeOverride || selectedMode;
+    const medal = computeRunMedal({
+      mode: effMode,
+      totalTimeMs,
+      driftScore,
+      rank,
+      damagePct: params.damagePct || 0,
+      startedMidStage,
+    });
+
+    const ghostActiveMode = effMode === 'time' || effMode === 'daily';
+    let duelResult = null;
+    if (!startedMidStage && incomingChallenge && ghostActiveMode) {
+      const deltaMs = Math.round(totalTimeMs - incomingChallenge.timeMs);
+      duelResult = {
+        opponentName: incomingChallenge.driverName,
+        opponentTimeMs: incomingChallenge.timeMs,
+        deltaMs,
+        won: deltaMs <= 0,
+      };
+    }
+
+    let dailyInfo = null;
+    if (!startedMidStage && effMode === 'daily') {
+      const dailyRes = recordDailyCompletion(dailyChallenge.dateKey, totalTimeMs, medal.cls);
+      driverProfile = dailyRes.profile;
+      dailyInfo = {
+        isDaily: true,
+        dayNumber: dailyChallenge.dayNumber,
+        streak: dailyRes.streak,
+        isNewDailyBest: dailyRes.isNewDailyBest,
+      };
+    }
+
+    const leaderboard = !startedMidStage
+      ? buildLocalLeaderboard(
+          { name: driverProfile.name, carId: selectedCarId, timeMs: totalTimeMs },
+          incomingChallenge
+        )
+      : null;
+
+    const summaryBase = {
+      mode: effMode,
+      carId: selectedCarId,
+      carName: tunedSpec.name,
+      weather: atmosphere.getState().id,
+      totalTimeMs,
+      isNewBest,
+      bestTimeMs,
+      driftScore,
+      topSpeedKmh,
+      speedTrapKmh,
+      rank,
+      xpGained: params.xpGained,
+      startedMidStage,
+      flickCount: params.flickCount,
+      apexCount: params.apexCount,
+      damagePct: params.damagePct || 0,
+      rallyGroup: tunedSpec.rallyGroup,
+      medal,
+      medalLabel: medal.label,
+      medalCls: medal.cls,
+      sectorColors,
+      duelResult,
+      dailyInfo,
+      leaderboard,
+      leaderboardRank: leaderboard?.playerRank || null,
+      leaderboardTotal: leaderboard?.totalRows || null,
+      snapshotDataUrl,
+    };
+    summaryBase.badges = evaluateRunBadges(summaryBase, duelResult, leaderboard?.playerRank || 99);
+    summaryBase.shareUrl = buildCurrentShareUrl(summaryBase);
+    return summaryBase;
+  }
+
+  // Expose telemetry & viral test hooks
   window.__RACING_SPAIN__ = {
     getTelemetry: () => {
       const st = carPhysics.getState();
@@ -516,6 +888,12 @@ function main() {
         mode: selectedMode,
         weather: atmosphere.getState().id,
         carId: selectedCarId,
+        driverName: driverProfile.name,
+        plate: driverProfile.plate,
+        dailyNumber: dailyChallenge.dayNumber,
+        hasIncomingChallenge: Boolean(incomingChallenge),
+        photoPaused,
+        cleanHud,
         rallyGroup: tunedSpec.rallyGroup,
         classBadge: tunedSpec.classBadge,
         hp: tunedSpec.hp,
@@ -572,6 +950,57 @@ function main() {
       hudUI.setCarInfo(tunedSpec);
       garageUI.updateState({ carId: id, tunedSpec });
     },
+    togglePhotoMode: () => togglePhotoMode(),
+    toggleVerticalGuide: () => clipStudio.toggleVerticalGuide(),
+    getChallengeUrl: () => buildCurrentShareUrl(lastFinishSummary || { totalTimeMs: 131480 }),
+    openFinishDemo: (opts = {}) => {
+      const snap = captureWebglSnapshot(renderer, () => renderFrame(atmosphere.getState().bloomStrength));
+      if (!incomingChallenge) {
+        incomingChallenge = {
+          driverName: 'CARLES · SARRIÀ',
+          carId: 'torino',
+          carName: "Torino Delta Evo '93",
+          weather: atmosphere.getState().id,
+          timeMs: 134200,
+        };
+      }
+      lastFinishSummary = finalizeRunSummary({
+        totalTimeMs: opts.timeMs ?? 131480,
+        isNewBest: true,
+        bestTimeMs: opts.timeMs ?? 131480,
+        driftScore: opts.driftScore ?? 11420,
+        topSpeedKmh: opts.topSpeedKmh ?? 198,
+        speedTrapKmh: opts.speedTrapKmh ?? 184,
+        rank: 1,
+        xpGained: 485,
+        startedMidStage: false,
+        flickCount: 3,
+        apexCount: 9,
+        damagePct: 0,
+        snapshotDataUrl: snap,
+        sectorColors: 'GYG',
+        modeOverride: opts.mode || selectedMode,
+      });
+      finishSummaryShown = true;
+      appPhase = 'finished';
+      controls.setEnabled(false);
+      hudUI.showFinish(lastFinishSummary);
+      return lastFinishSummary;
+    },
+    generateStoryPreviewDataUrl: async () => {
+      const summary =
+        lastFinishSummary ||
+        window.__RACING_SPAIN__.openFinishDemo({});
+      const { dataUrl } = await generateShareCardBlob({
+        format: 'story',
+        snapshotDataUrl: summary.snapshotDataUrl,
+        runSummary: summary,
+        trackPoints: rabassadaTrack.controlPoints,
+        driverName: driverProfile.name,
+        shareUrl: summary.shareUrl,
+      });
+      return dataUrl;
+    },
   };
 
   // 6) Main Animation Loop
@@ -593,6 +1022,15 @@ function main() {
       chaseCamera.updateShowcase(turntable.carAnchor, dt, clockElapsed);
       audio.update({}, false);
       renderFrame(0.16);
+      return;
+    }
+
+    if (appPhase === 'playing' && photoPaused) {
+      const curState = carPhysics.getState();
+      atmosphere.update(curState.position, dt, clockElapsed);
+      chaseCamera.update(curState, dt, 0);
+      audio.update({}, false);
+      renderFrame(atmosState.bloomStrength);
       return;
     }
 
@@ -672,10 +1110,11 @@ function main() {
     skidmarks.updateAxles(frontMark, rearMark, frontLeft, frontRight, rearLeft, rearRight, roadUp);
 
     // Ghost, Rivals & Slipstream
+    const ghostActiveMode = selectedMode === 'time' || selectedMode === 'daily';
     if (allowDrive) {
       ghost.recordSample(raceTimeMs, state);
     }
-    ghost.update(raceTimeMs, selectedMode === 'time' && allowDrive);
+    ghost.update(raceTimeMs, ghostActiveMode && allowDrive);
     rivals.update(dt, allowDrive, state, raceTimeMs, atmosState);
 
     if (selectedMode === 'race' && allowDrive) {
@@ -698,6 +1137,7 @@ function main() {
       lastSectorBoundaryMs = raceTimeMs;
       const isBest = !sectorBestMs[currentSector] || splitMs < sectorBestMs[currentSector];
       if (isBest) sectorBestMs[currentSector] = splitMs;
+      sectorColorsArr.push(isBest ? 'G' : splitMs < 62000 ? 'Y' : 'R');
       hudUI.showSectorSplit(currentSector, splitMs, isBest);
       currentSector += 1;
     }
@@ -747,11 +1187,17 @@ function main() {
     // Race finish detection
     if (allowDrive && state.distance >= track.finishDistance && !finishSummaryShown) {
       finishSummaryShown = true;
+      const snapshotDataUrl = captureWebglSnapshot(renderer, () => renderFrame(atmosState.bloomStrength));
       appPhase = 'finished';
       controls.setEnabled(false);
 
+      const finalSplit = raceTimeMs - lastSectorBoundaryMs;
+      sectorColorsArr.push(finalSplit < 52000 ? 'G' : finalSplit < 65000 ? 'Y' : 'R');
+      const sectorColors = sectorColorsArr.join('').padEnd(3, 'G').slice(0, 3);
+
       const startedMidStage = spawnDist > 120;
       const isNewBest = !startedMidStage && ghost.finishRun(raceTimeMs, selectedCarId);
+      if (!startedMidStage) updatePersonalCarBest(selectedCarId, raceTimeMs);
       const rank = standings.find((s) => s.isPlayer)?.rank || 1;
 
       const xpEarned = Math.round(
@@ -764,10 +1210,9 @@ function main() {
       );
       driverXp += xpEarned;
       saveXp(driverXp);
-
       hudUI.setXp(driverXp);
-      hudUI.showFinish({
-        mode: selectedMode,
+
+      lastFinishSummary = finalizeRunSummary({
         totalTimeMs: raceTimeMs,
         isNewBest,
         bestTimeMs: ghost.getBestTimeMs(),
@@ -780,18 +1225,26 @@ function main() {
         flickCount,
         apexCount,
         damagePct: state.damagePct || 0,
-        rallyGroup: tunedSpec.rallyGroup,
+        snapshotDataUrl,
+        sectorColors,
       });
+
+      hudUI.showFinish(lastFinishSummary);
     }
 
     const gamertags =
       selectedMode === 'race'
         ? rivals.getProjectedGamertags(chaseCamera.camera, window.innerWidth, window.innerHeight, state.position)
         : [];
+    if (ghostActiveMode && allowDrive) {
+      const gt = ghost.getProjectedGamertag(chaseCamera.camera, window.innerWidth, window.innerHeight, state.position);
+      if (gt) gamertags.push(gt);
+    }
+
     const ghostDeltaSec =
-      allowDrive && selectedMode === 'time' ? ghost.getDeltaAtDistance(state.distance, raceTimeMs) : null;
+      allowDrive && ghostActiveMode ? ghost.getDeltaAtDistance(state.distance, raceTimeMs) : null;
     const ghostProgress =
-      selectedMode === 'time' && ghost.hasGhost() && allowDrive
+      ghostActiveMode && ghost.hasGhost() && allowDrive
         ? ghost.currentDistance / Math.max(1, track.finishDistance)
         : null;
     const leadRival =
@@ -804,10 +1257,13 @@ function main() {
       raceTimeMs,
       currentSector: Math.min(currentSector, track.sectors.length),
       mode: selectedMode,
-      bestTimeMs: ghost.getBestTimeMs(),
+      bestTimeMs:
+        selectedMode === 'daily'
+          ? driverProfile.dailyRecords?.[dailyChallenge.dateKey]?.bestMs || dailyChallenge.goldMs
+          : incomingChallenge?.timeMs || ghost.getBestTimeMs(),
       standings,
       gamertags,
-      ghostPt: selectedMode === 'time' ? ghost.getMapPoint() : null,
+      ghostPt: ghostActiveMode ? ghost.getMapPoint() : null,
       rivalPts: selectedMode === 'race' ? rivals.getMapPoints() : [],
       heading: carPhysics.carHeading,
       dt,

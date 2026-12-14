@@ -21,37 +21,39 @@ export class GhostManager {
     this.track = track;
     this.scene = scene;
     this.bestRun = this._loadBestRun();
+    this.externalGhost = null;
 
     this.recording = [];
+    this.lastRecording = [];
     this.recordingValid = false;
     this.lastRecordTimeMs = -1000;
 
-    // Translucent cyan ghost shell
+    // Translucent cyan (PB) / amber (1v1 challenger) ghost shell
     this.meshGroup = new THREE.Group();
-    const shellMat = new THREE.MeshBasicMaterial({
+    this.shellMat = new THREE.MeshBasicMaterial({
       color: 0x00e5ff,
       transparent: true,
       opacity: 0.34,
       depthWrite: false,
       wireframe: false,
     });
-    const edgeMat = new THREE.LineBasicMaterial({
+    this.edgeMat = new THREE.LineBasicMaterial({
       color: 0x8af6ff,
       transparent: true,
-      opacity: 0.68,
+      opacity: 0.72,
     });
 
     const bodyGeo = new THREE.BoxGeometry(1.82, 0.5, 4.05);
-    const body = new THREE.Mesh(bodyGeo, shellMat);
+    const body = new THREE.Mesh(bodyGeo, this.shellMat);
     body.position.set(0, 0.5, 0);
     this.meshGroup.add(body);
-    this.meshGroup.add(new THREE.LineSegments(new THREE.EdgesGeometry(bodyGeo), edgeMat)).position.copy(body.position);
+    this.meshGroup.add(new THREE.LineSegments(new THREE.EdgesGeometry(bodyGeo), this.edgeMat)).position.copy(body.position);
 
     const roofGeo = new THREE.BoxGeometry(1.42, 0.42, 1.72);
-    const roof = new THREE.Mesh(roofGeo, shellMat);
+    const roof = new THREE.Mesh(roofGeo, this.shellMat);
     roof.position.set(0, 0.94, -0.25);
     this.meshGroup.add(roof);
-    const roofEdges = new THREE.LineSegments(new THREE.EdgesGeometry(roofGeo), edgeMat);
+    const roofEdges = new THREE.LineSegments(new THREE.EdgesGeometry(roofGeo), this.edgeMat);
     roofEdges.position.copy(roof.position);
     this.meshGroup.add(roofEdges);
 
@@ -83,12 +85,62 @@ export class GhostManager {
     }
   }
 
+  setExternalGhost(challenge) {
+    this.externalGhost = challenge ? { ...challenge } : null;
+    const isExt = this.isExternalGhostActive();
+    this.shellMat.color.setHex(isExt ? 0xff8c1a : 0x00e5ff);
+    this.edgeMat.color.setHex(isExt ? 0xffd166 : 0x8af6ff);
+  }
+
+  clearExternalGhost() {
+    this.setExternalGhost(null);
+  }
+
+  isExternalGhostActive() {
+    const s = this.externalGhost?.ghostSamples || this.externalGhost?.samples;
+    return Boolean(this.externalGhost && Array.isArray(s) && s.length >= 4);
+  }
+
+  getActiveGhostMeta() {
+    if (this.isExternalGhostActive()) {
+      return {
+        isExternal: true,
+        driverName: this.externalGhost.driverName || 'RIVAL',
+        carId: this.externalGhost.carId,
+        timeMs: this.externalGhost.timeMs,
+      };
+    }
+    if (this.bestRun) {
+      return {
+        isExternal: false,
+        driverName: 'TU MEJOR PB',
+        carId: this.bestRun.carId,
+        timeMs: this.bestRun.bestTimeMs,
+      };
+    }
+    return null;
+  }
+
+  getActiveSamples() {
+    if (this.isExternalGhostActive()) {
+      return this.externalGhost.ghostSamples || this.externalGhost.samples;
+    }
+    return this.bestRun ? this.bestRun.samples : null;
+  }
+
   getBestTimeMs() {
     return this.bestRun ? this.bestRun.bestTimeMs : null;
   }
 
   hasGhost() {
-    return Boolean(this.bestRun && this.bestRun.samples && this.bestRun.samples.length > 5);
+    const s = this.getActiveSamples();
+    return Boolean(s && s.length >= 4);
+  }
+
+  getLastRunSamples() {
+    if (this.lastRecording && this.lastRecording.length >= 6) return this.lastRecording;
+    if (this.recording && this.recording.length >= 6) return this.recording;
+    return this.bestRun?.samples || [];
   }
 
   startRun(startDist) {
@@ -111,6 +163,9 @@ export class GhostManager {
   }
 
   finishRun(timeMs, carId) {
+    if (this.recording.length >= 6) {
+      this.lastRecording = this.recording.slice();
+    }
     if (!this.recordingValid || this.recording.length < 10 || timeMs < 10000) return false;
     if (!this.bestRun || timeMs < this.bestRun.bestTimeMs) {
       const nextBest = {
@@ -126,11 +181,11 @@ export class GhostManager {
   }
 
   update(timeMs, active) {
-    if (!active || !this.hasGhost()) {
+    const samples = this.getActiveSamples();
+    if (!active || !samples || samples.length < 4) {
       this.meshGroup.visible = false;
       return;
     }
-    const samples = this.bestRun.samples;
     if (timeMs <= 0) {
       this.meshGroup.visible = false;
       return;
@@ -172,8 +227,8 @@ export class GhostManager {
   }
 
   getDeltaAtDistance(playerDist, raceTimeMs) {
-    if (!this.hasGhost() || raceTimeMs <= 100) return null;
-    const samples = this.bestRun.samples;
+    const samples = this.getActiveSamples();
+    if (!samples || samples.length < 4 || raceTimeMs <= 100) return null;
     if (playerDist < samples[0].d || playerDist > samples[samples.length - 1].d) return null;
     let lo = 0;
     let hi = samples.length - 2;
@@ -188,6 +243,29 @@ export class GhostManager {
     const alpha = THREE.MathUtils.clamp((playerDist - a.d) / spanD, 0, 1);
     const ghostT = THREE.MathUtils.lerp(a.t, b.t, alpha);
     return (raceTimeMs - ghostT) / 1000; // negative = player ahead!
+  }
+
+  getProjectedGamertag(camera, viewportW, viewportH, playerPos) {
+    if (!this.meshGroup.visible || !this.isExternalGhostActive()) return null;
+    TMP_POS.copy(this.meshGroup.position);
+    TMP_POS.y += 1.85;
+    const distMeters = Math.round(TMP_POS.distanceTo(playerPos));
+    if (distMeters > 260) return null;
+
+    TMP_POS.project(camera);
+    if (TMP_POS.z >= 1) return null;
+
+    const x = (TMP_POS.x * 0.5 + 0.5) * viewportW;
+    const y = (-TMP_POS.y * 0.5 + 0.5) * viewportH;
+    if (x < 60 || x > viewportW - 60 || y < 48 || y > viewportH - 60) return null;
+
+    return {
+      x: Math.round(x),
+      y: Math.round(y),
+      tag: `⚔️ ${this.externalGhost.driverName || 'RIVAL'}`,
+      distMeters,
+      swatch: '#ff8c1a',
+    };
   }
 
   getMapPoint() {

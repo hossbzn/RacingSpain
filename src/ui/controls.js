@@ -82,7 +82,10 @@ export class ControlsManager {
     const k = (e.key || '').toLowerCase();
     if (isDown) {
       if (!this.keys.has(code)) {
-        // One-shot hotkeys
+        // Creator photo/clean-HUD hotkeys work even while paused in Photo Mode
+        if (code === 'KeyP' || k === 'p') this.hooks.onTogglePhotoMode?.();
+        else if (code === 'KeyH' || k === 'h') this.hooks.onToggleCleanHud?.();
+        // Driving one-shot hotkeys
         if (this.enabled) {
           if (code === 'KeyT' || k === 't') this.hooks.onToggleEsp?.();
           else if (code === 'KeyC' || k === 'c') this.hooks.onCycleCamera?.();

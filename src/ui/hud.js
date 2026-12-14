@@ -20,6 +20,7 @@ const MODE_META = {
   time: { title: 'CRONO + FANTASMA', cls: 'mode-time' },
   race: { title: 'CARRERA VS IA', cls: 'mode-race' },
   drift: { title: 'DRIFT ATTACK', cls: 'mode-drift' },
+  daily: { title: '⚡ RETO DIARIO', cls: 'mode-daily' },
 };
 
 export class HudManager {
@@ -40,6 +41,7 @@ export class HudManager {
 
     this._sectorTimer = 0;
     this._trapTimer = 0;
+    this._flashTimer = 0;
     this._poiTimer = 0;
     this._bankTimer = 0;
     this._skillTimer = 0;
@@ -53,6 +55,7 @@ export class HudManager {
   _template() {
     return `
       <div class="speed-lines" data-ref="speedLines"></div>
+      <div class="radar-flash is-hidden" data-ref="radarFlash"></div>
       <div class="gamertags-layer" data-ref="gamertags"></div>
 
       <div class="stage-progress" data-ref="stageProgress" aria-hidden="true">
@@ -80,6 +83,7 @@ export class HudManager {
           <button type="button" class="tool-btn" data-hud-act="weather" data-ref="weatherBtn" title="Cambiar clima [L]">☀ Migdia [L]</button>
           <button type="button" class="tool-btn" data-hud-act="camera" data-ref="camBtn" title="Cambiar cámara [C]">📷 Rally 3/4 [C]</button>
           <button type="button" class="tool-btn" data-hud-act="orbit" data-ref="orbitBtn" title="Cámara Libre / Mirador [V]">🔭 Mirador [V]</button>
+          <button type="button" class="tool-btn" data-hud-act="clip" title="Modo Foto & Clip [P]">🎬</button>
           <button type="button" class="tool-btn" data-hud-act="mute" data-ref="muteBtn" title="Sonido [M]">🔊</button>
           <button type="button" class="tool-btn" data-hud-act="restart" title="Reiniciar [R]">↺</button>
           <button type="button" class="tool-btn touch-toggle" data-hud-act="touch" title="Botones táctiles">🎮</button>
@@ -186,6 +190,7 @@ export class HudManager {
       else if (act === 'weather') this.hooks.onCycleWeather?.();
       else if (act === 'camera') this.hooks.onCycleCamera?.();
       else if (act === 'orbit') this.hooks.onToggleOrbit?.();
+      else if (act === 'clip') this.hooks.onTogglePhotoMode?.();
       else if (act === 'mute') this.hooks.onToggleMute?.();
       else if (act === 'restart') this.hooks.onRestart?.();
       else if (act === 'esp') this.hooks.onToggleEsp?.();
@@ -492,13 +497,25 @@ export class HudManager {
 
   showSpeedTrap(trapName, speedKmh, stars, isRecord) {
     const starStr = '★'.repeat(stars) + '☆'.repeat(3 - stars);
+    const fineTxt =
+      speedKmh >= 170
+        ? '¡MULTA SIMBÓLICA: 600€ · -6 PTS!'
+        : speedKmh >= 120
+          ? '¡MULTA SIMBÓLICA: 300€ · -2 PTS!'
+          : 'VELOCIDAD LEGAL (SIN MULTA)';
     this.refs.trapCard.innerHTML = `
       <div class="trap-head">📸 ${trapName}</div>
       <div class="trap-speed">${speedKmh} <small>km/h</small></div>
       <div class="trap-stars">${starStr} ${isRecord ? '<span>NUEVO RÉCORD</span>' : ''}</div>
+      <div class="trap-fine">${fineTxt}</div>
     `;
     this.refs.trapCard.classList.remove('is-hidden');
-    this._trapTimer = 4.2;
+    this._trapTimer = 4.4;
+
+    if (speedKmh >= 110 && this.refs.radarFlash) {
+      this._flashTimer = 0.24;
+      this.refs.radarFlash.classList.remove('is-hidden');
+    }
   }
 
   flashDriftResult(bankedPoints, lost = false) {
@@ -517,6 +534,13 @@ export class HudManager {
     this.refs.finishModal.classList.add('is-hidden');
   }
 
+  showShareFeedback(msg) {
+    const el = this.refs.finishModal?.querySelector('[data-fin-ref="shareFeedback"]');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.remove('is-hidden');
+  }
+
   showFinish({
     mode,
     totalTimeMs,
@@ -532,29 +556,93 @@ export class HudManager {
     apexCount = 0,
     damagePct = 0,
     rallyGroup = 'Grupo B',
+    medal = null,
+    duelResult = null,
+    dailyInfo = null,
+    badges = [],
+    leaderboard = null,
   }) {
-    let medal = { label: '🥉 BRONCE RALLY', cls: 'bronze', stars: 1 };
-    if (mode === 'drift') {
-      if (driftScore >= 24000) medal = { label: '👑 MAESTRO ARRABASSADA', cls: 'master', stars: 3 };
-      else if (driftScore >= 14000) medal = { label: '🥇 ORO RALLY', cls: 'gold', stars: 3 };
-      else if (driftScore >= 7000) medal = { label: '🥈 PLATA RALLY', cls: 'silver', stars: 2 };
-    } else if (mode === 'race') {
-      if (rank === 1 && damagePct < 15) medal = { label: '👑 MAESTRO ARRABASSADA', cls: 'master', stars: 3 };
-      else if (rank === 1) medal = { label: '🥇 ORO RALLY', cls: 'gold', stars: 3 };
-      else if (rank === 2) medal = { label: '🥈 PLATA RALLY', cls: 'silver', stars: 2 };
-    } else {
-      if (!startedMidStage && totalTimeMs < 132000) medal = { label: '👑 MAESTRO ARRABASSADA', cls: 'master', stars: 3 };
-      else if (totalTimeMs < 148000) medal = { label: '🥇 ORO RALLY', cls: 'gold', stars: 3 };
-      else if (totalTimeMs < 175000) medal = { label: '🥈 PLATA RALLY', cls: 'silver', stars: 2 };
+    let resolvedMedal = medal || { label: '🥉 BRONCE RALLY', cls: 'bronze', stars: 1 };
+    if (!medal) {
+      if (mode === 'drift') {
+        if (driftScore >= 24000) resolvedMedal = { label: '👑 MAESTRO ARRABASSADA', cls: 'master', stars: 3 };
+        else if (driftScore >= 14000) resolvedMedal = { label: '🥇 ORO RALLY', cls: 'gold', stars: 3 };
+        else if (driftScore >= 7000) resolvedMedal = { label: '🥈 PLATA RALLY', cls: 'silver', stars: 2 };
+      } else if (mode === 'race') {
+        if (rank === 1 && damagePct < 15) resolvedMedal = { label: '👑 MAESTRO ARRABASSADA', cls: 'master', stars: 3 };
+        else if (rank === 1) resolvedMedal = { label: '🥇 ORO RALLY', cls: 'gold', stars: 3 };
+        else if (rank === 2) resolvedMedal = { label: '🥈 PLATA RALLY', cls: 'silver', stars: 2 };
+      } else {
+        if (!startedMidStage && totalTimeMs < 132000)
+          resolvedMedal = { label: '👑 MAESTRO ARRABASSADA', cls: 'master', stars: 3 };
+        else if (totalTimeMs < 148000) resolvedMedal = { label: '🥇 ORO RALLY', cls: 'gold', stars: 3 };
+        else if (totalTimeMs < 175000) resolvedMedal = { label: '🥈 PLATA RALLY', cls: 'silver', stars: 2 };
+      }
     }
-    const stars = '★'.repeat(medal.stars) + '☆'.repeat(3 - medal.stars);
+    const stars = '★'.repeat(resolvedMedal.stars) + '☆'.repeat(3 - resolvedMedal.stars);
+
+    let duelHtml = '';
+    if (duelResult) {
+      const absSec = (Math.abs(duelResult.deltaMs) / 1000).toFixed(2);
+      duelHtml = duelResult.won
+        ? `<div class="finish-duel-banner is-won">⚔️ ¡VENCISTE AL FANTASMA DE ${duelResult.opponentName} POR <strong>-${absSec}s</strong>!</div>`
+        : `<div class="finish-duel-banner is-lost">⚔️ TE QUEDASTE A <strong>+${absSec}s</strong> DE ${duelResult.opponentName} · ¡DALE REVANCHA!</div>`;
+    }
+
+    let dailyHtml = '';
+    if (dailyInfo?.isDaily) {
+      dailyHtml = `<div class="finish-daily-banner">⚡ RETO DIARIO #${dailyInfo.dayNumber} · RACHA ACTUAL <strong>🔥 ${dailyInfo.streak || 1} DÍAS</strong></div>`;
+    }
+
+    const badgesHtml = badges?.length
+      ? `<div class="finish-badges">${badges
+          .map((b) => `<span class="viral-badge tone-${b.tone}">${b.icon} ${b.label}</span>`)
+          .join('')}</div>`
+      : '';
+
+    let lbHtml = '';
+    if (leaderboard?.rows?.length && !startedMidStage) {
+      const rows = leaderboard.rows;
+      const pIdx = rows.findIndex((r) => r.isPlayer);
+      const preview = rows.slice(0, 3);
+      if (pIdx >= 3) preview.push(rows[pIdx]);
+      const gapNote =
+        leaderboard.playerRank > 1 && leaderboard.nextDriverName
+          ? `<div class="lb-gap-hint">Estás a <strong>${(leaderboard.gapToNextMs / 1000).toFixed(2)}s</strong> del puesto #${leaderboard.playerRank - 1} (${leaderboard.nextDriverName})</div>`
+          : leaderboard.playerRank === 1
+            ? `<div class="lb-gap-hint is-top">👑 ¡LÍDER ABSOLUTO DE L'ARRABASSADA!</div>`
+            : '';
+
+      lbHtml = `
+        <div class="finish-leaderboard">
+          <div class="lb-head"><span>RANKING LOCAL BP-1417</span><strong>#${leaderboard.playerRank} DE ${leaderboard.totalRows}</strong></div>
+          <div class="lb-rows">
+            ${preview
+              .map(
+                (r) => `
+              <div class="lb-row ${r.isPlayer ? 'is-player' : ''} ${r.isChallenger ? 'is-challenger' : ''}">
+                <span class="lb-rank">${r.rank}.º</span>
+                <span class="lb-name">${r.name}</span>
+                <span class="lb-car">${r.carName}</span>
+                <strong class="lb-time">${formatTimeMs(r.timeMs)}</strong>
+              </div>`
+              )
+              .join('')}
+          </div>
+          ${gapNote}
+        </div>
+      `;
+    }
 
     this.refs.finishModal.innerHTML = `
       <div class="finish-card">
         <div class="finish-badge">META · TIBIDABO / MIRADOR FONT GROGA · ${rallyGroup}</div>
         <h2>${mode === 'race' ? `POSICIÓN ${rank}.º DE 4` : isNewBest ? '¡NUEVO RÉCORD EN L\'ARRABASSADA!' : 'TRAMO COMPLETADO'}</h2>
-        <div class="finish-medal medal-${medal.cls}">${medal.label}</div>
+        <div class="finish-medal medal-${resolvedMedal.cls}">${resolvedMedal.label}</div>
         <div class="finish-stars">${stars}</div>
+        ${duelHtml}
+        ${dailyHtml}
+        ${badgesHtml}
         <div class="finish-grid">
           <div><span>TIEMPO</span><strong>${formatTimeMs(totalTimeMs)}</strong></div>
           <div><span>MEJOR CRONO</span><strong>${startedMidStage ? 'Salida parcial' : formatTimeMs(bestTimeMs)}</strong></div>
@@ -565,6 +653,13 @@ export class HudManager {
           <div><span>DAÑO CHASIS</span><strong>${Math.round(damagePct)}%</strong></div>
           <div><span>EXPERIENCIA</span><strong class="xp-gain">+${xpGained} XP</strong></div>
         </div>
+        ${lbHtml}
+        <div class="finish-viral-actions">
+          <button type="button" class="pill-btn viral-cta" data-fin-act="share-challenge">⚔️ RETAR COLEGA</button>
+          <button type="button" class="pill-btn story-cta" data-fin-act="story-card">📲 STORY 9:16</button>
+          <button type="button" class="pill-btn" data-fin-act="copy-text">📋 COPIAR RETO</button>
+        </div>
+        <div class="share-feedback is-hidden" data-fin-ref="shareFeedback"></div>
         <div class="finish-actions">
           <button type="button" class="pill-btn accent" data-fin-act="restart">REPETIR SUBIDA [R]</button>
           <button type="button" class="pill-btn" data-fin-act="garage">VOLVER AL GARAJE [G]</button>
@@ -575,8 +670,12 @@ export class HudManager {
     this.refs.finishModal.onclick = (e) => {
       const b = e.target.closest('[data-fin-act]');
       if (!b) return;
-      if (b.dataset.finAct === 'restart') this.hooks.onRestart?.();
-      else if (b.dataset.finAct === 'garage') this.hooks.onOpenGarage?.();
+      const act = b.dataset.finAct;
+      if (act === 'restart') this.hooks.onRestart?.();
+      else if (act === 'garage') this.hooks.onOpenGarage?.();
+      else if (act === 'share-challenge') this.hooks.onShareChallenge?.();
+      else if (act === 'story-card') this.hooks.onDownloadStoryCard?.();
+      else if (act === 'copy-text') this.hooks.onCopyResultText?.();
     };
   }
 
@@ -588,6 +687,7 @@ export class HudManager {
     this.refs.poiToast.classList.add('is-hidden');
     this.refs.trapCard.classList.add('is-hidden');
     this.refs.driftPopup.classList.add('is-hidden');
+    if (this.refs.radarFlash) this.refs.radarFlash.classList.add('is-hidden');
     if (this.refs.paceNote) this.refs.paceNote.classList.add('is-hidden');
     if (this.refs.skillToast) this.refs.skillToast.classList.add('is-hidden');
     if (this.refs.launchMeter) this.refs.launchMeter.classList.add('is-hidden');
@@ -596,6 +696,7 @@ export class HudManager {
     this._sectorTimer = 0;
     this._poiTimer = 0;
     this._trapTimer = 0;
+    this._flashTimer = 0;
     this._bankTimer = 0;
     this._skillTimer = 0;
     this._lastDeltaText = '';
@@ -606,6 +707,8 @@ export class HudManager {
       this.refs.extraMetric.textContent = 'DRIFT 0 pts';
     } else if (mode === 'race') {
       this.refs.extraMetric.textContent = 'POS 4/4';
+    } else if (mode === 'daily') {
+      this.refs.extraMetric.textContent = bestTimeMs ? `DIARIO ${formatTimeMs(bestTimeMs)}` : 'DIARIO HOY';
     } else {
       this.refs.extraMetric.textContent = `PB ${formatTimeMs(bestTimeMs)}`;
     }
@@ -642,6 +745,12 @@ export class HudManager {
     if (this._trapTimer > 0) {
       this._trapTimer -= dt;
       if (this._trapTimer <= 0) this.refs.trapCard.classList.add('is-hidden');
+    }
+    if (this._flashTimer > 0) {
+      this._flashTimer -= dt;
+      if (this._flashTimer <= 0 && this.refs.radarFlash) {
+        this.refs.radarFlash.classList.add('is-hidden');
+      }
     }
     if (this._bankTimer > 0) {
       this._bankTimer -= dt;
@@ -761,6 +870,8 @@ export class HudManager {
     } else if (mode === 'race' && standings?.length) {
       const pEntry = standings.find((s) => s.isPlayer);
       this.refs.extraMetric.textContent = `POS ${pEntry ? pEntry.rank : '-'}/${standings.length}`;
+    } else if (mode === 'daily') {
+      this.refs.extraMetric.textContent = bestTimeMs ? `DIARIO ${formatTimeMs(bestTimeMs)}` : 'DIARIO HOY';
     } else {
       this.refs.extraMetric.textContent = `PB ${formatTimeMs(bestTimeMs)}`;
     }
@@ -791,8 +902,8 @@ export class HudManager {
         .join('');
     }
 
-    // Floating screen-space rival gamertags
-    if (mode === 'race' && gamertags?.length) {
+    // Floating screen-space rival or challenger gamertags
+    if (gamertags?.length) {
       this.refs.gamertags.innerHTML = gamertags
         .map(
           (g) =>

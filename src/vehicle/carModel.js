@@ -42,9 +42,10 @@ function getContactShadowTexture() {
   return tex;
 }
 
-let cachedPlateTex = null;
-function getLicensePlateTexture() {
-  if (cachedPlateTex) return cachedPlateTex;
+const cachedPlateMap = new Map();
+function getLicensePlateTexture(plateText = 'B-1417-RS') {
+  const key = String(plateText || 'B-1417-RS').toUpperCase().slice(0, 11);
+  if (cachedPlateMap.has(key)) return cachedPlateMap.get(key);
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = 64;
@@ -62,10 +63,10 @@ function getLicensePlateTexture() {
   ctx.fillStyle = '#141820';
   ctx.font = '900 32px monospace';
   ctx.textBaseline = 'middle';
-  ctx.fillText('B-1417-RS', 146, 33);
+  ctx.fillText(key, 146, 33);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  cachedPlateTex = tex;
+  cachedPlateMap.set(key, tex);
   return tex;
 }
 
@@ -509,6 +510,7 @@ function add90sRallyTrim(bodyPivot, dims, mats, opts = {}) {
     new THREE.PlaneGeometry(0.56, 0.14),
     new THREE.MeshBasicMaterial({ map: getLicensePlateTexture() })
   );
+  plate.name = 'licensePlate';
   plate.position.set(0, opts.plateY ?? 0.42, (opts.plateZ ?? dims.rearEdgeZ - 0.04) - 0.02);
   plate.rotation.y = Math.PI;
   bodyPivot.add(plate);
@@ -1791,6 +1793,14 @@ export function createCarModel(carSpec, customConfig = null, options = {}) {
     partMat.dispose();
   }
 
+  function setLicensePlate(plateText) {
+    const plateMesh = bodyPivot.getObjectByName('licensePlate');
+    if (plateMesh && plateMesh.material) {
+      plateMesh.material.map = getLicensePlateTexture(plateText);
+      plateMesh.material.needsUpdate = true;
+    }
+  }
+
   return {
     id: carSpec.id,
     root,
@@ -1800,6 +1810,7 @@ export function createCarModel(carSpec, customConfig = null, options = {}) {
     wheels,
     dims,
     applyCustomization,
+    setLicensePlate,
     getRearWheelWorldPositions,
     getFrontWheelWorldPositions,
     setShowcaseRotation,

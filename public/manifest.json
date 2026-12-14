@@ -1,12 +1,12 @@
 {
-  "name": "Racing Spain",
-  "short_name": "Racing Spain",
-  "description": "Juego de carreras arcade low poly por carreteras míticas de España.",
+  "name": "Racing Spain — La Arrabassada BP-1417",
+  "short_name": "Arrabassada",
+  "description": "Subida real a La Arrabassada (Barcelona) con coches de los 90, duelos 1v1 con fantasma y física rally arcade en móvil y PC.",
   "start_url": "./",
   "display": "fullscreen",
-  "orientation": "landscape",
-  "background_color": "#1a222b",
-  "theme_color": "#1a222b",
+  "orientation": "any",
+  "background_color": "#0b101c",
+  "theme_color": "#0b101c",
   "icons": [
     {
       "src": "./favicon.svg",

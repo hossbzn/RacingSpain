@@ -12,6 +12,7 @@ import {
   UNDERGLOW_OPTIONS,
 } from '../vehicle/carCustomization.js';
 import { WEATHER_ORDER, WEATHER_PRESETS } from '../environment/atmosphere.js';
+import { formatTimeStr } from '../social/viralChallenge.js';
 
 export const GARAGE_ORIGIN = new THREE.Vector3(0, 1200, 0);
 
@@ -176,6 +177,12 @@ export class GarageUI {
       xp: 0,
       bestTimeText: '--:--.--',
       muted: false,
+      driverName: 'PILOTO BCN',
+      dailyChallenge: null,
+      dailyStreak: 0,
+      dailyBestMs: null,
+      incomingChallenge: null,
+      shareNotice: '',
     };
 
     this.el = document.createElement('div');
@@ -277,6 +284,18 @@ export class GarageUI {
       this.cb.onToggleMute?.();
       return;
     }
+    if (action === 'share-game') {
+      this.cb.onShareGameLink?.();
+      return;
+    }
+    if (action === 'accept-challenge') {
+      this.cb.onAcceptChallenge?.();
+      return;
+    }
+    if (action === 'dismiss-challenge') {
+      this.cb.onDismissChallenge?.();
+      return;
+    }
     if (action === 'launch') {
       this.cb.onLaunch?.();
     }
@@ -286,6 +305,11 @@ export class GarageUI {
     const input = e.target;
     if (!input?.dataset?.bind) return;
     const bind = input.dataset.bind;
+    if (bind === 'driverName') {
+      this.state.driverName = input.value.toUpperCase();
+      this.cb.onChangeDriverName?.(input.value);
+      return;
+    }
     if (bind === 'paintHex') {
       this.cb.onChangeCustom?.({ paintHex: input.value });
       return;
@@ -511,11 +535,40 @@ export class GarageUI {
       { id: 'visuals', label: 'Estética & Neón' },
     ];
 
+    const dc = this.state.dailyChallenge;
     const modes = [
       { id: 'time', label: 'Crono + Fantasma' },
       { id: 'race', label: 'Carrera vs IA (4)' },
       { id: 'drift', label: 'Drift Attack' },
+      { id: 'daily', label: dc ? `⚡ Diario #${dc.dayNumber}` : '⚡ Reto Diario' },
     ];
+
+    const ch = this.state.incomingChallenge;
+    const challengeBannerHtml = ch
+      ? `
+      <div class="challenge-banner">
+        <span class="ch-pill">⚔️ DUELO 1v1</span>
+        <strong>${ch.driverName}</strong>
+        <span>marcó <b>${formatTimeStr(ch.timeMs)}</b> en ${ch.carName}</span>
+        <button type="button" class="pill-btn accent" data-action="accept-challenge">ACEPTAR DUELO ▶</button>
+        <button type="button" class="pill-btn ghost" data-action="dismiss-challenge" title="Descartar">✕</button>
+      </div>`
+      : '';
+
+    const dailyStripHtml = dc
+      ? `
+      <div class="daily-strip ${this.state.mode === 'daily' ? 'is-active' : ''}">
+        <div class="daily-strip-top">
+          <span>⚡ RETO HOY #${dc.dayNumber} · ${dc.title}</span>
+          <strong class="daily-streak">🔥 RACHA ${this.state.dailyStreak || 0}d</strong>
+        </div>
+        <div class="daily-strip-meta">
+          <span>${dc.carName} · ${dc.weatherIcon} ${dc.weatherLabel}</span>
+          <span>🥇 Oro ${formatTimeStr(dc.goldMs)}</span>
+          ${this.state.dailyBestMs ? `<span>Tu mejor: <b>${formatTimeStr(this.state.dailyBestMs)}</b></span>` : ''}
+        </div>
+      </div>`
+      : '';
 
     this.el.innerHTML = `
       <div class="garage-top-row">
@@ -543,13 +596,20 @@ export class GarageUI {
             <div class="sbar"><span>DRIFT</span><div><i style="width:${spec.stats.drift}%"></i></div><em>${spec.stats.drift}</em></div>
           </div>
           <div class="spec-pb">Mejor Subida Completa: <strong>${this.state.bestTimeText}</strong></div>
+          <label class="driver-name-row">
+            <span>PILOTO · MATRÍCULA</span>
+            <input type="text" maxlength="12" value="${this.state.driverName || 'PILOTO BCN'}" placeholder="PILOTO BCN" data-bind="driverName" />
+          </label>
         </div>
 
         <div class="garage-event-card">
           <div class="event-group">
             <div class="ev-head">
               <span>MODALIDAD</span>
-              <button type="button" class="pill-btn" data-action="mute">${this.state.muted ? '🔇 Mudo' : '🔊 Sonido'}</button>
+              <div class="ev-head-tools">
+                <button type="button" class="pill-btn" data-action="share-game" title="Copiar enlace del juego">${this.state.shareNotice || '🔗 Compartir'}</button>
+                <button type="button" class="pill-btn" data-action="mute">${this.state.muted ? '🔇 Mudo' : '🔊 Sonido'}</button>
+              </div>
             </div>
             <div class="stage-pills">
               ${modes
@@ -560,6 +620,7 @@ export class GarageUI {
                 .join('')}
             </div>
           </div>
+          ${dailyStripHtml}
           <div class="event-group">
             <span class="ev-head-label">ATMÓSFERA BARCELONA</span>
             <div class="stage-pills">
@@ -583,6 +644,8 @@ export class GarageUI {
           <div class="garage-orbit-hint">Arrastra el coche para rotar · Rueda para zoom</div>
         </div>
       </div>
+
+      ${challengeBannerHtml}
 
       <div class="garage-bottom-dock">
         <div class="garage-tabs-header">
